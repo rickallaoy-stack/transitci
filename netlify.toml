@@ -1,0 +1,18 @@
+[build]
+  base = "transitci"
+  command = "bash build_web.sh"
+  publish = "build/web"
+
+# SPA : toute route inconnue renvoie index.html (ex: /passager/map, /assistant)
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+# Variables d'environnement à renseigner dans
+# Netlify (Site settings → Environment variables) :
+#   SUPABASE_URL
+#   SUPABASE_ANON_KEY   (ou SUPABASE_PUBLISHABLE_KEY)
+#   GOOGLE_MAPS_API_KEY
+#   GEMINI_API_KEY
+# Elles sont injectées au build via --dart-define (build_web.sh).

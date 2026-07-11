@@ -8,7 +8,14 @@ import '../../services/location_service.dart';
 import '../../services/places_service.dart';
 import '../../services/routing_service.dart';
 import '../../services/supabase_service.dart';
+import '../../data/lignes_mock.dart';
 import '../results_screen.dart';
+
+/// Centre par défaut (Abidjan) utilisé comme origine quand la géolocalisation
+/// du navigateur est indisponible ou hors zone — sinon le routing web renvoie
+/// systématiquement une liste vide (aucune ligne à proximité de la position).
+const double _abidjanLat = 5.3600;
+const double _abidjanLon = -4.0083;
 
 /// Écran de recherche passager avec autocomplétion Places API.
 class SearchScreen extends StatefulWidget {
@@ -99,16 +106,32 @@ class _SearchScreenState extends State<SearchScreen> {
         return;
       }
 
-      final position = await LocationService.getCurrentPosition();
+      // Origine : géoloc réelle si disponible, sinon centre par défaut
+      // d'Abidjan. Sur le web, la position GPS du navigateur est souvent
+      // hors zone (ou refusée) et rendrait le routing vide.
+      double userLat;
+      double userLon;
+      bool origineParDefaut = false;
+      try {
+        final position = await LocationService.getCurrentPosition();
+        userLat = position.latitude;
+        userLon = position.longitude;
+      } catch (e) {
+        userLat = _abidjanLat;
+        userLon = _abidjanLon;
+        origineParDefaut = true;
+      }
+
       await GtfsLoader.instance.initialize();
       final lignesSupabase = await SupabaseService.getLignes();
       final toutesLesLignes = [
         ...GtfsLoader.instance.lignes,
         ...lignesSupabase,
+        ...lignesMock,
       ];
       final trajets = RoutingService.calculerTrajets(
-        userLat: position.latitude,
-        userLon: position.longitude,
+        userLat: userLat,
+        userLon: userLon,
         destLat: detail.latitude,
         destLon: detail.longitude,
         lignes: toutesLesLignes,
@@ -125,6 +148,15 @@ class _SearchScreenState extends State<SearchScreen> {
         return;
       }
 
+      if (origineParDefaut && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('Position GPS indisponible — calcul depuis le '
+                'centre d’Abidjan.'),
+          ),
+        );
+      }
+
       Navigator.of(context).pushReplacement(
         MaterialPageRoute(
           builder: (_) => ResultsScreen(
@@ -132,8 +164,8 @@ class _SearchScreenState extends State<SearchScreen> {
             destination: detail.name.isNotEmpty ? detail.name : detail.address,
             destLat: detail.latitude,
             destLon: detail.longitude,
-            userLat: position.latitude,
-            userLon: position.longitude,
+            userLat: userLat,
+            userLon: userLon,
           ),
         ),
       );

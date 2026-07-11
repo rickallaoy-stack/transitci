@@ -257,9 +257,11 @@ class HomeBottomPanel extends StatelessWidget {
             const Icon(Icons.bolt, color: Colors.white, size: 20),
             const SizedBox(width: 8),
             Text(
-              hasCurrentPosition
+              canSearch
                   ? 'Trouver le meilleur transport'
-                  : 'Localisation en cours...',
+                  : (hasCurrentPosition
+                      ? 'Choisis ta destination'
+                      : 'Localisation en cours...'),
               style: const TextStyle(
                 color: Colors.white,
                 fontWeight: FontWeight.bold,

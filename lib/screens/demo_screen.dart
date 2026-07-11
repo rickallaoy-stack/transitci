@@ -210,7 +210,7 @@ class _DemoScreenState extends State<DemoScreen> with TickerProviderStateMixin {
 
   void _terminer() {
     HapticFeedback.mediumImpact();
-    Navigator.pop(context);
+    Navigator.pushReplacementNamed(context, '/');
   }
 
   void _resetDemo() {

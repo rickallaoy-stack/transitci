@@ -87,17 +87,26 @@ class _HomeScreenState extends State<HomeScreen>
 
   String get _mapStyle => _isNight ? AppTheme.mapStyleNight : _mapStyleDay;
 
+  /// Origine par défaut (Abidjan) utilisée quand la géolocalisation du
+  /// navigateur web est indisponible/refusée — sinon le bouton reste
+  /// désactivé (onTap: null) et le routing ne se déclenche jamais.
+  static const LatLng _origineParDefaut = LatLng(5.3600, -4.0083);
+
   bool get _canSearch =>
-      _currentPosition != null &&
-      _destNom != null &&
-      _destLat != null &&
-      _destLon != null;
+      _destNom != null && _destLat != null && _destLon != null;
 
   LatLng? _departurePosition;
   String? _departureLabel;
   bool _selectingDepartureMode = false;
 
-  LatLng get _originPosition => _departurePosition ?? LatLng(_currentPosition!.latitude, _currentPosition!.longitude);
+  LatLng get _originPosition {
+    if (_departurePosition != null) return _departurePosition!;
+    if (_currentPosition != null) {
+      return LatLng(_currentPosition!.latitude, _currentPosition!.longitude);
+    }
+    return _origineParDefaut;
+  }
+
   bool get _hasCustomDeparture => _departurePosition != null;
 
   void _setDeparturePosition(LatLng position, {String? label}) {
@@ -552,8 +561,6 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _onDestinationSubmitted(
       String nom, double destLat, double destLon) async {
-    if (_currentPosition == null) return;
-
     setState(() => _isSearching = true);
 
     // Laisse Flutter peindre l'overlay de recherche avant le calcul
