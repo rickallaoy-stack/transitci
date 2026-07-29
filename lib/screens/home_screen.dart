@@ -434,11 +434,11 @@ class _HomeScreenState extends State<HomeScreen>
     }
     for (int i = 0; i < _arretsSignales.length; i++) {
       final a = _arretsSignales[i];
-      final color = a.statut == 'valide' ? '#00C896' : '#9C27B0';
+      final imageName = a.statut == 'valide' ? 'circle_green' : 'circle_purple';
       final marker = await _annotationManager?.addMarker(
         id: 'signale_$i',
         position: LatLng(a.latitude, a.longitude),
-        imageName: '_circle_$color',
+        imageName: imageName,
       );
       if (marker != null) nouveaux['signale_$i'] = marker;
     }
