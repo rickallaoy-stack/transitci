@@ -355,22 +355,46 @@ class _HomeScreenState extends State<HomeScreen>
   void _refreshMarkers() {
     if (!_styleLoaded || _annotationManager == null) return;
     if (!mounted) return;
+
     final merged = <String, Symbol>{};
     for (final e in _clusterSymbols.entries) merged[e.key] = e.value;
     for (final e in _overlaySymbols.entries) merged[e.key] = e.value;
+
     final signature = _buildMarkerSignature(merged.values.toList());
     if (signature == _markerSignature) return;
     _markerSignature = signature;
+
     _annotationManager?.clearMarkers();
+
     for (final e in merged.entries) {
-      _annotationManager?.addMarker(
-        id: e.key,
-        position: e.value.options.geometry ?? const LatLng(0, 0),
-        imageName: e.value.options.iconImage ?? 'none',
-        size: e.value.options.iconSize ?? 1.0,
-        rotation: e.value.options.iconRotate ?? 0.0,
-        anchor: e.value.options.iconAnchor,
-      );
+      final opts = e.value.options;
+      final pos = opts.geometry;
+      if (pos == null) continue;
+
+      final hasText = opts.textField != null && opts.textField!.isNotEmpty;
+      final hasImage = opts.iconImage != null &&
+          opts.iconImage!.isNotEmpty &&
+          opts.iconImage != 'none';
+
+      if (hasText && !hasImage) {
+        _annotationManager?.addTextMarker(
+          id: e.key,
+          position: pos,
+          text: opts.textField!,
+          size: opts.textSize ?? 16.0,
+          color: opts.textColor ?? '#000000',
+          anchor: opts.textAnchor,
+        );
+      } else if (hasImage) {
+        _annotationManager?.addMarker(
+          id: e.key,
+          position: pos,
+          imageName: opts.iconImage!,
+          size: opts.iconSize ?? 1.0,
+          rotation: opts.iconRotate ?? 0.0,
+          anchor: opts.iconAnchor,
+        );
+      }
     }
   }
 
