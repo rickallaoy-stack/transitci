@@ -167,39 +167,40 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Chargement style MapLibre ────────────────────────────────────
 
   Future<void> _onStyleLoaded() async {
-    // Délai pour laisser le moteur natif finaliser
-    await Future.delayed(const Duration(milliseconds: 800)); // était 500, on monte à 800
-    if (!mounted || _annotationManager == null) return;
+  // Attendre que les icônes soient prêtes si pas encore fait
+  if (_iconUserPosition == null || _iconUserPositionPulse == null) {
+    await _preloadIcons();
+  }
 
-    try {
-      if (_iconUserPosition != null)
-        await _annotationManager!.addImage('_icon_user_position', _iconUserPosition!);
-      if (_iconUserPositionPulse != null)
-        await _annotationManager!.addImage('_icon_user_position_pulse', _iconUserPositionPulse!);
-      await _annotationManager!.addColoredCircleImage('_circle_#FF6B2B', const Color(0xFFFF6B2B), 24);
-      await _annotationManager!.addColoredCircleImage('_circle_#00C896', const Color(0xFF00C896), 24);
-      await _annotationManager!.addColoredCircleImage('_circle_#2196F3', const Color(0xFF2196F3), 24);
-      await _annotationManager!.addColoredCircleImage('_circle_#F44336', const Color(0xFFF44336), 24);
-      await _annotationManager!.addColoredCircleImage('_circle_#9C27B0', const Color(0xFF9C27B0), 24);
-      await _annotationManager!.addColoredCircleImage('_circle_#FFEB3B', const Color(0xFFFFEB3B), 24);
+  if (!mounted || _annotationManager == null) return;
 
-      if (!_styleReadyCompleter.isCompleted) _styleReadyCompleter.complete();
+  try {
+    await _annotationManager!.addImage('_icon_user_position', _iconUserPosition!);
+    await _annotationManager!.addImage('_icon_user_position_pulse', _iconUserPositionPulse!);
+    await _annotationManager!.addColoredCircleImage('_circle_#FF6B2B', const Color(0xFFFF6B2B), 24);
+    await _annotationManager!.addColoredCircleImage('_circle_#00C896', const Color(0xFF00C896), 24);
+    await _annotationManager!.addColoredCircleImage('_circle_#2196F3', const Color(0xFF2196F3), 24);
+    await _annotationManager!.addColoredCircleImage('_circle_#F44336', const Color(0xFFF44336), 24);
+    await _annotationManager!.addColoredCircleImage('_circle_#9C27B0', const Color(0xFF9C27B0), 24);
+    await _annotationManager!.addColoredCircleImage('_circle_#FFEB3B', const Color(0xFFFFEB3B), 24);
+
+    if (!_styleReadyCompleter.isCompleted) _styleReadyCompleter.complete();
+    setState(() => _styleLoaded = true);
+    await _updateUserMarker();
+    ClusterService.onCameraIdle();
+    await _chargerArretsSignales();
+    await _chargerVehiculesLive();
+  } catch (e) {
+    debugPrint('⚠️ onStyleLoaded erreur: $e');
+    await Future.delayed(const Duration(milliseconds: 800));
+    if (mounted && !_styleReadyCompleter.isCompleted) {
+      _styleReadyCompleter.complete();
       setState(() => _styleLoaded = true);
       await _updateUserMarker();
       ClusterService.onCameraIdle();
-      await _chargerArretsSignales();
-      await _chargerVehiculesLive();
-    } catch (e) {
-      debugPrint('⚠️ onStyleLoaded erreur: $e');
-      await Future.delayed(const Duration(milliseconds: 800));
-if (mounted && !_styleReadyCompleter.isCompleted) {
-          _styleReadyCompleter.complete();
-          setState(() => _styleLoaded = true);
-          await _updateUserMarker();
-          ClusterService.onCameraIdle();
-        }
     }
   }
+}
 
   // ── Chargement données ───────────────────────────────────────────
 
