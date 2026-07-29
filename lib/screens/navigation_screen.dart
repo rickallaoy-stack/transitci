@@ -188,9 +188,6 @@ Future<void> _tracerTousLesSegments() async {
 
   for (int i = 0; i < segments.length; i++) {
     final s = segments[i];
-    if (s.type == TypeSegment.piedVersDest && i == segments.length - 1) {
-      continue;
-    }
 
     final deLat = i == 0 ? (_userLat ?? s.deLatitude) : s.deLatitude;
     final deLon = i == 0 ? (_userLon ?? s.deLongitude) : s.deLongitude;

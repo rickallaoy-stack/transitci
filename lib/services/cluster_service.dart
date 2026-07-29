@@ -235,7 +235,7 @@ class ClusterService {
         textSize: 16,
         textColor: _color(item.type),
         textAnchor: 'center',
-        iconImage: 'none',
+        iconImage: '', // ✅ fix: 'none' → '' (MapLibre ne reconnaît pas 'none')
         zIndex: 1,
       ),
     );
@@ -254,7 +254,7 @@ class ClusterService {
         textSize: 14,
         textColor: '#FFFFFF',
         textAnchor: 'center',
-        iconImage: 'none',
+        iconImage: '', // ✅ fix: 'none' → '' (MapLibre ne reconnaît pas 'none')
         zIndex: 1,
       ),
     );

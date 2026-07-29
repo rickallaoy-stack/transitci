@@ -31,14 +31,10 @@ class MapAnnotationManager {
     final paint = Paint()..color = color;
     final shadowPaint = Paint()..color = Colors.black.withValues(alpha: 0.3);
 
-    // Ombre
     canvas.drawCircle(Offset(size / 2 + 1, size / 2 + 2), size * 0.42, shadowPaint);
-    // Cercle principal
     canvas.drawCircle(Offset(size / 2, size / 2), size * 0.42, paint);
-    // Cercle blanc intérieur
     final innerPaint = Paint()..color = Colors.white;
     canvas.drawCircle(Offset(size / 2, size / 2), size * 0.22, innerPaint);
-    // Pointe en bas
     final path = Path()
       ..moveTo(size * 0.38, size * 0.82)
       ..lineTo(size / 2, size * 1.15)
@@ -88,7 +84,7 @@ class MapAnnotationManager {
       textSize: size,
       textColor: color,
       textAnchor: anchor ?? 'center',
-      iconImage: 'none',
+      iconImage: '', // ✅ fix: 'none' → '' (MapLibre cherche une image "none" qui n'existe pas)
       zIndex: 1,
     );
     final symbol = await controller.addSymbol(options);
