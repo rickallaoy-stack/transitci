@@ -39,6 +39,7 @@ class _NavigationScreenState extends State<NavigationScreen>
     with TickerProviderStateMixin {
   MapLibreMapController? _mapController;
   MapAnnotationManager? _annotationManager;
+  bool _styleLoaded = false;
   final Map<String, Line> _lines = {};
   final Map<String, Symbol> _symbols = {};
   List<LatLng> _routePoints = [];
@@ -164,8 +165,12 @@ class _NavigationScreenState extends State<NavigationScreen>
       _userLat = positionLat;
       _userLon = positionLon;
 
+      // Attendre que le style soit chargé
+      while (!_styleLoaded) {
+        await Future.delayed(const Duration(milliseconds: 100));
+      }
       await _tracerTousLesSegments();
-      _placerMarqueurs();
+      await _placerMarqueurs();
 
       await Future.delayed(const Duration(milliseconds: 300));
       if (mounted) _panelController.forward();
@@ -177,6 +182,7 @@ class _NavigationScreenState extends State<NavigationScreen>
   }
 
 Future<void> _tracerTousLesSegments() async {
+  if (!_styleLoaded || _annotationManager == null) return;
   final allPoints = <LatLng>[];
   final segments = widget.trajet.segments;
 
@@ -304,6 +310,7 @@ Future<void> _tracerTousLesSegments() async {
   }
 
 Future<void> _placerMarqueurs() async {
+  if (!_styleLoaded || _annotationManager == null) return;
   // Marqueur DÉPART
   if (_userLat != null && _userLon != null) {
     final s = await _annotationManager?.addMarker(
@@ -514,6 +521,7 @@ Future<void> _placerMarqueurs() async {
               await _annotationManager?.addColoredCircleImage('circle_red',    const Color(0xFFF44336), 40);
               await _annotationManager?.addColoredCircleImage('circle_white',  const Color(0xFFFFFFFF), 28);
               await _annotationManager?.addColoredCircleImage('circle_depart', const Color(0xFF00C896), 40);
+              setState(() => _styleLoaded = true);
             },
             onCameraMove: (position) {},
             onCameraIdle: () {},
