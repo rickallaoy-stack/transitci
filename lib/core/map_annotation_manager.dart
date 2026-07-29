@@ -24,6 +24,33 @@ class MapAnnotationManager {
     await addImage(name, bytes!.buffer.asUint8List());
   }
 
+  Future<void> addPinImage(String name, Color color, {int size = 48}) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble() * 1.4));
+
+    final paint = Paint()..color = color;
+    final shadowPaint = Paint()..color = Colors.black.withValues(alpha: 0.3);
+
+    // Ombre
+    canvas.drawCircle(Offset(size / 2 + 1, size / 2 + 2), size * 0.42, shadowPaint);
+    // Cercle principal
+    canvas.drawCircle(Offset(size / 2, size / 2), size * 0.42, paint);
+    // Cercle blanc intérieur
+    final innerPaint = Paint()..color = Colors.white;
+    canvas.drawCircle(Offset(size / 2, size / 2), size * 0.22, innerPaint);
+    // Pointe en bas
+    final path = Path()
+      ..moveTo(size * 0.38, size * 0.82)
+      ..lineTo(size / 2, size * 1.15)
+      ..lineTo(size * 0.62, size * 0.82)
+      ..close();
+    canvas.drawPath(path, paint);
+
+    final image = await recorder.endRecording().toImage(size, (size * 1.4).toInt());
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    await addImage(name, bytes!.buffer.asUint8List());
+  }
+
   Future<Symbol> addMarker({
     required String id,
     required LatLng position,

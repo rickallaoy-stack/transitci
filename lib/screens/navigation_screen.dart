@@ -10,6 +10,7 @@ import '../services/location_service.dart';
 import '../services/navigation_service.dart';
 import '../services/guide_service.dart';
 import '../models/trajet.dart';
+import '../models/gare.dart';
 import '../services/settings_service.dart';
 import '../app_theme.dart';
 import '../widgets/ai_guide_overlay.dart';
@@ -208,15 +209,17 @@ Future<void> _tracerTousLesSegments() async {
       if (isWalking) {
         segColor = const Color(0xFF00C896); // vert marche
       } else {
-        final desc = s.description.toLowerCase();
-        if (desc.contains('woro')) {
-          segColor = const Color(0xFFFF6B2B);
-        } else if (desc.contains('gbaka')) {
-          segColor = const Color(0xFF00C896);
-        } else if (desc.contains('sotra') || desc.contains('bus')) {
-          segColor = const Color(0xFF2196F3);
-        } else {
-          segColor = _couleurPrincipale;
+        switch (s.gare?.type) {
+          case TransportType.woroWoro:
+            segColor = const Color(0xFFFF6B2B);
+          case TransportType.gbaka:
+            segColor = const Color(0xFF4CAF50);
+          case TransportType.sotra:
+            segColor = const Color(0xFF2196F3);
+          case TransportType.yango:
+            segColor = const Color(0xFFFFEB3B);
+          default:
+            segColor = _couleurPrincipale;
         }
       }
 
@@ -301,50 +304,58 @@ Future<void> _tracerTousLesSegments() async {
   }
 
 Future<void> _placerMarqueurs() async {
+  // Marqueur DÉPART
   if (_userLat != null && _userLon != null) {
-    final symbol = await _annotationManager?.addMarker(
+    final s = await _annotationManager?.addMarker(
       id: 'depart',
       position: LatLng(_userLat!, _userLon!),
-      imageName: '_circle_depart',
-      size: 1.4,
+      imageName: 'circle_depart',
+      size: 1.2,
     );
-    if (symbol != null) _symbols['depart'] = symbol;
+    if (s != null) _symbols['depart'] = s;
   }
 
-  if (_liveUserPosition != null) {
-    final symbol = await _annotationManager?.addMarker(
-      id: 'live_user',
-      position: _liveUserPosition!,
-      imageName: '_icon_user_position',
-    );
-    if (symbol != null) _symbols['live_user'] = symbol;
-  }
-
+  // Marqueurs GARES de correspondance
   final segmentsTransport = _segmentsTransport;
   for (int i = 0; i < segmentsTransport.length; i++) {
     final s = segmentsTransport[i];
-    if (s.gare != null) {
-      final color = s.gare!.type.name == 'woroWoro'
-          ? '#FF6B2B'
-          : s.gare!.type.name == 'gbaka'
-              ? '#00C896'
-              : '#2196F3';
-      final symbol = await _annotationManager?.addMarker(
-        id: 'gare_$i',
+    if (s.gare == null) continue;
+
+    final imageName = switch (s.gare!.type) {
+      TransportType.woroWoro => 'circle_orange',
+      TransportType.gbaka    => 'circle_green',
+      TransportType.sotra    => 'circle_blue',
+      TransportType.yango    => 'circle_orange',
+    };
+
+    final symbol = await _annotationManager?.addMarker(
+      id: 'gare_$i',
+      position: LatLng(s.deLatitude, s.deLongitude),
+      imageName: imageName,
+      size: 1.0,
+    );
+    if (symbol != null) _symbols['gare_$i'] = symbol;
+
+    // Point blanc intérieur (correspondance)
+    if (i > 0) {
+      final dot = await _annotationManager?.addMarker(
+        id: 'gare_dot_$i',
         position: LatLng(s.deLatitude, s.deLongitude),
-        imageName: '_circle_$color',
+        imageName: 'circle_white',
+        size: 0.6,
       );
-      if (symbol != null) _symbols['gare_$i'] = symbol;
+      if (dot != null) _symbols['gare_dot_$i'] = dot;
     }
   }
 
-  final destSymbol = await _annotationManager?.addMarker(
+  // Marqueur DESTINATION
+  final dest = await _annotationManager?.addMarker(
     id: 'destination',
     position: LatLng(widget.destLat, widget.destLon),
-    imageName: '_circle_arrivee',
-    size: 1.6,
+    imageName: 'circle_red',
+    size: 1.2,
   );
-  if (destSymbol != null) _symbols['destination'] = destSymbol;
+  if (dest != null) _symbols['destination'] = dest;
 }
 
   void _ajusterCamera() {
@@ -497,13 +508,12 @@ Future<void> _placerMarqueurs() async {
               _annotationManager = MapAnnotationManager(controller);
             },
             onStyleLoadedCallback: () async {
-              await _annotationManager?.addColoredCircleImage('_circle_#FF6B2B', const Color(0xFFFF6B2B), 24);
-              await _annotationManager?.addColoredCircleImage('_circle_#00C896', const Color(0xFF00C896), 24);
-              await _annotationManager?.addColoredCircleImage('_circle_#2196F3', const Color(0xFF2196F3), 24);
-              await _annotationManager?.addColoredCircleImage('_circle_#F44336', const Color(0xFFF44336), 24);
-              await _annotationManager?.addColoredCircleImage('_circle_#FFEB3B', const Color(0xFFFFEB3B), 24);
-              await _annotationManager?.addColoredCircleImage('_circle_depart', const Color(0xFF00C896), 32);
-              await _annotationManager?.addColoredCircleImage('_circle_arrivee', const Color(0xFFFF6B2B), 32);
+              await _annotationManager?.addColoredCircleImage('circle_orange', const Color(0xFFFF6B2B), 36);
+              await _annotationManager?.addColoredCircleImage('circle_green',  const Color(0xFF4CAF50), 36);
+              await _annotationManager?.addColoredCircleImage('circle_blue',   const Color(0xFF2196F3), 36);
+              await _annotationManager?.addColoredCircleImage('circle_red',    const Color(0xFFF44336), 40);
+              await _annotationManager?.addColoredCircleImage('circle_white',  const Color(0xFFFFFFFF), 28);
+              await _annotationManager?.addColoredCircleImage('circle_depart', const Color(0xFF00C896), 40);
             },
             onCameraMove: (position) {},
             onCameraIdle: () {},

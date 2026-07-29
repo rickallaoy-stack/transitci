@@ -177,12 +177,12 @@ class _HomeScreenState extends State<HomeScreen>
   try {
     await _annotationManager!.addImage('_icon_user_position', _iconUserPosition!);
     await _annotationManager!.addImage('_icon_user_position_pulse', _iconUserPositionPulse!);
-    await _annotationManager!.addColoredCircleImage('_circle_#FF6B2B', const Color(0xFFFF6B2B), 24);
-    await _annotationManager!.addColoredCircleImage('_circle_#00C896', const Color(0xFF00C896), 24);
-    await _annotationManager!.addColoredCircleImage('_circle_#2196F3', const Color(0xFF2196F3), 24);
-    await _annotationManager!.addColoredCircleImage('_circle_#F44336', const Color(0xFFF44336), 24);
-    await _annotationManager!.addColoredCircleImage('_circle_#9C27B0', const Color(0xFF9C27B0), 24);
-    await _annotationManager!.addColoredCircleImage('_circle_#FFEB3B', const Color(0xFFFFEB3B), 24);
+    await _annotationManager!.addColoredCircleImage('circle_orange', const Color(0xFFFF6B2B), 32);
+    await _annotationManager!.addColoredCircleImage('circle_green',  const Color(0xFF00C896), 32);
+    await _annotationManager!.addColoredCircleImage('circle_blue',   const Color(0xFF2196F3), 32);
+    await _annotationManager!.addColoredCircleImage('circle_red',    const Color(0xFFF44336), 32);
+    await _annotationManager!.addColoredCircleImage('circle_purple', const Color(0xFF9C27B0), 32);
+    await _annotationManager!.addColoredCircleImage('circle_yellow', const Color(0xFFFFEB3B), 32);
 
     if (!_styleReadyCompleter.isCompleted) _styleReadyCompleter.complete();
     setState(() => _styleLoaded = true);
@@ -353,6 +353,7 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Markers ─────────────────────────────────────────────────────
 
   void _refreshMarkers() {
+    if (!_styleLoaded || _annotationManager == null) return;
     if (!mounted) return;
     final merged = <String, Symbol>{};
     for (final e in _clusterSymbols.entries) merged[e.key] = e.value;
@@ -389,7 +390,7 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _updateUserMarker() async {
-    if (!_styleLoaded || _currentPosition == null) return;
+    if (!_styleLoaded || _annotationManager == null || _currentPosition == null) return;
     const userId = 'user_position';
     await _annotationManager?.removeMarker(userId);
     if (_iconUserPosition != null) {
@@ -403,9 +404,10 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _addDepartureMarker(LatLng position) async {
+    if (!_styleLoaded || _annotationManager == null) return;
     await _annotationManager?.removeMarker('departure_custom');
     if (_annotationManager != null && _iconUserPosition != null) {
-      await _annotationManager!.addMarker(
+      await _annotationManager?.addMarker(
         id: 'departure_custom',
         position: position,
         imageName: '_icon_user_position',
@@ -425,7 +427,7 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _ajouterMarqueursSignales() async {
-    if (!_styleLoaded) return;
+    if (!_styleLoaded || _annotationManager == null) return;
     final nouveaux = <String, Symbol>{};
     for (final e in _overlaySymbols.entries) {
       if (!e.key.startsWith('signale_')) nouveaux[e.key] = e.value;
@@ -762,7 +764,7 @@ Positioned(
   // ── Véhicules live ───────────────────────────────────────────────
 
   Future<void> _chargerVehiculesLive() async {
-    if (!_styleLoaded || _isLoadingVehicles) return;
+    if (!_styleLoaded || _annotationManager == null || _isLoadingVehicles) return;
     _isLoadingVehicles = true;
     try {
       final vehicles = await SupabaseService.getVehiculesLive();
