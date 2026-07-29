@@ -1,0 +1,141 @@
+import 'dart:ui' as ui;
+import 'dart:typed_data';
+import 'package:flutter/material.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
+
+class MapAnnotationManager {
+  MapAnnotationManager(this.controller);
+
+  final MapLibreMapController controller;
+  final Map<String, Symbol> _symbols = {};
+  final Map<String, Line> _lines = {};
+
+  Future<void> addImage(String name, Uint8List bytes, {bool sdf = false}) async {
+    await controller.addImage(name, bytes, sdf);
+  }
+
+  Future<void> addColoredCircleImage(String name, Color color, int size) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()));
+    final paint = Paint()..color = color;
+    canvas.drawCircle(Offset(size / 2, size / 2), size * 0.4, paint);
+    final image = await recorder.endRecording().toImage(size, size);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    await addImage(name, bytes!.buffer.asUint8List());
+  }
+
+  Future<Symbol> addMarker({
+    required String id,
+    required LatLng position,
+    required String imageName,
+    double size = 1.0,
+    double rotation = 0.0,
+    String? anchor,
+    bool draggable = false,
+  }) async {
+    final options = SymbolOptions(
+      geometry: position,
+      iconImage: imageName,
+      iconSize: size,
+      iconRotate: rotation,
+      iconAnchor: anchor ?? 'center',
+      draggable: draggable,
+      zIndex: 1,
+    );
+    final symbol = await controller.addSymbol(options);
+    _symbols[id] = symbol;
+    return symbol;
+  }
+
+  Future<Symbol> addTextMarker({
+    required String id,
+    required LatLng position,
+    required String text,
+    double size = 12.0,
+    String color = '#000000',
+    String? anchor,
+  }) async {
+    final options = SymbolOptions(
+      geometry: position,
+      textField: text,
+      textSize: size,
+      textColor: color,
+      textAnchor: anchor ?? 'center',
+      iconImage: 'none',
+      zIndex: 1,
+    );
+    final symbol = await controller.addSymbol(options);
+    _symbols[id] = symbol;
+    return symbol;
+  }
+
+  Future<Line> addLine({
+    required String id,
+    required List<LatLng> points,
+    String color = '#2196F3',
+    double width = 4.0,
+    double opacity = 1.0,
+    String join = 'round',
+  }) async {
+    final options = LineOptions(
+      geometry: points,
+      lineColor: color,
+      lineWidth: width,
+      lineOpacity: opacity,
+      lineBlur: 0,
+      lineJoin: join,
+    );
+    final line = await controller.addLine(options);
+    _lines[id] = line;
+    return line;
+  }
+
+  Future<void> removeMarker(String id) async {
+    final symbol = _symbols.remove(id);
+    if (symbol != null) {
+      await controller.removeSymbol(symbol);
+    }
+  }
+
+  Future<void> removeLine(String id) async {
+    final line = _lines.remove(id);
+    if (line != null) {
+      await controller.removeLine(line);
+    }
+  }
+
+  Future<void> clearMarkers() async {
+    for (final entry in _symbols.entries.toList()) {
+      await controller.removeSymbol(entry.value);
+    }
+    _symbols.clear();
+  }
+
+  Future<void> clearLines() async {
+    for (final entry in _lines.entries.toList()) {
+      await controller.removeLine(entry.value);
+    }
+    _lines.clear();
+  }
+
+  Future<void> updateMarkerPosition(String id, LatLng position) async {
+    final symbol = _symbols[id];
+    if (symbol != null) {
+      await controller.removeSymbol(symbol);
+      _symbols.remove(id);
+      final newOptions = symbol.options.copyWith(
+        SymbolOptions(geometry: position),
+      );
+      final newSymbol = await controller.addSymbol(newOptions);
+      _symbols[id] = newSymbol;
+    }
+  }
+
+  Future<Symbol?> getMarker(String id) async => _symbols[id];
+
+  Future<Line?> getLine(String id) async => _lines[id];
+
+  Future<CameraPosition?> getCameraPosition() async {
+    return controller.queryCameraPosition();
+  }
+}

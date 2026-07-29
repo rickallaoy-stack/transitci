@@ -2,7 +2,6 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:smooth_page_indicator/smooth_page_indicator.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
 import '../app_theme.dart';
 import '../models/ligne.dart';
 import '../models/trajet.dart';

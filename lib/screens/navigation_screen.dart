@@ -2,8 +2,10 @@ import 'dart:async';
 import 'dart:convert';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:http/http.dart' as http;
+import '../core/map_annotation_manager.dart';
+import '../core/map_config.dart';
 import '../services/location_service.dart';
 import '../services/navigation_service.dart';
 import '../services/guide_service.dart';
@@ -34,9 +36,10 @@ class NavigationScreen extends StatefulWidget {
 
 class _NavigationScreenState extends State<NavigationScreen>
     with TickerProviderStateMixin {
-  GoogleMapController? _mapController;
-  Set<Polyline> _polylines = {};
-  Set<Marker> _markers = {};
+  MapLibreMapController? _mapController;
+  MapAnnotationManager? _annotationManager;
+  final Map<String, Line> _lines = {};
+  final Map<String, Symbol> _symbols = {};
   List<LatLng> _routePoints = [];
   bool _isLoading = true;
   String? _erreur;
@@ -172,76 +175,100 @@ class _NavigationScreenState extends State<NavigationScreen>
     }
   }
 
-  Future<void> _tracerTousLesSegments() async {
-    final allPoints = <LatLng>[];
-    final allPolylines = <Polyline>{};
-    final segments = widget.trajet.segments;
+Future<void> _tracerTousLesSegments() async {
+  final allPoints = <LatLng>[];
+  final segments = widget.trajet.segments;
 
-    for (int i = 0; i < segments.length; i++) {
-      final s = segments[i];
-      if (s.type == TypeSegment.piedVersDest && i == segments.length - 1) {
-        continue;
-      }
-
-      final deLat = i == 0 ? (_userLat ?? s.deLatitude) : s.deLatitude;
-      final deLon = i == 0 ? (_userLon ?? s.deLongitude) : s.deLongitude;
-      final versLat = s.type == TypeSegment.piedVersDest
-          ? widget.destLat
-          : s.versLatitude;
-      final versLon = s.type == TypeSegment.piedVersDest
-          ? widget.destLon
-          : s.versLongitude;
-
-      final points = await _getRoutePoints(deLat, deLon, versLat, versLon,
-          walking: s.type != TypeSegment.transport);
-
-      if (points.isNotEmpty) {
-        allPoints.addAll(points);
-        final color = s.type == TypeSegment.transport
-            ? _couleurPrincipale
-            : const Color(0xFF00C896);
-
-        allPolylines.add(Polyline(
-          polylineId: PolylineId('segment_$i'),
-          points: points,
-          color: color,
-          width: s.type == TypeSegment.transport ? 6 : 4,
-          patterns: s.type == TypeSegment.piedVersGare
-              ? [PatternItem.dash(20), PatternItem.gap(10)]
-              : [],
-          startCap: Cap.roundCap,
-          endCap: Cap.roundCap,
-          jointType: JointType.round,
-        ));
-
-        allPolylines.add(Polyline(
-          polylineId: PolylineId('border_$i'),
-          points: points,
-          color: _isNight ? AppTheme.darkTextTertiary : Colors.white.withOpacity(0.3),
-          width: 10,
-          startCap: Cap.roundCap,
-          endCap: Cap.roundCap,
-        ));
-      }
+  for (int i = 0; i < segments.length; i++) {
+    final s = segments[i];
+    if (s.type == TypeSegment.piedVersDest && i == segments.length - 1) {
+      continue;
     }
 
-    if (mounted) {
-      setState(() {
-        _routePoints = allPoints;
-        _polylines = allPolylines;
-      });
-    }
+    final deLat = i == 0 ? (_userLat ?? s.deLatitude) : s.deLatitude;
+    final deLon = i == 0 ? (_userLon ?? s.deLongitude) : s.deLongitude;
+    final versLat = s.type == TypeSegment.piedVersDest
+        ? widget.destLat
+        : s.versLatitude;
+    final versLon = s.type == TypeSegment.piedVersDest
+        ? widget.destLon
+        : s.versLongitude;
 
-    final activeSegment = _findActiveSegment();
-    _navService.configure(
-      destination: LatLng(widget.destLat, widget.destLon),
-      routePoints: allPoints,
-      activeSegment: activeSegment,
+    final isWalking = s.type != TypeSegment.transport;
+    final points = await _getRoutePoints(
+      deLat, deLon, versLat, versLon,
+      walking: isWalking,
     );
 
-    await Future.delayed(const Duration(milliseconds: 300));
-    _ajusterCamera();
+    if (points.isNotEmpty) {
+      allPoints.addAll(points);
+
+      // Couleur selon le type de transport
+      final Color segColor;
+      if (isWalking) {
+        segColor = const Color(0xFF00C896); // vert marche
+      } else {
+        final desc = s.description.toLowerCase();
+        if (desc.contains('woro')) {
+          segColor = const Color(0xFFFF6B2B);
+        } else if (desc.contains('gbaka')) {
+          segColor = const Color(0xFF00C896);
+        } else if (desc.contains('sotra') || desc.contains('bus')) {
+          segColor = const Color(0xFF2196F3);
+        } else {
+          segColor = _couleurPrincipale;
+        }
+      }
+
+      final colorHex =
+          '#${segColor.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
+
+      if (isWalking) {
+        // Marche : ligne fine en tirets simulés (opacity réduite + tirets)
+        await _annotationManager?.addLine(
+          id: 'segment_$i',
+          points: points,
+          color: colorHex,
+          width: 3.0,
+          opacity: 0.85,
+          join: 'round',
+        );
+      } else {
+        // Transport : contour sombre pour lisibilité sur fond clair
+        final shadowHex = _isNight ? '#000000' : '#33333366';
+        await _annotationManager?.addLine(
+          id: 'shadow_$i',
+          points: points,
+          color: shadowHex,
+          width: 7.0,
+          opacity: _isNight ? 0.4 : 0.15,
+          join: 'round',
+        );
+        // Ligne principale colorée
+        await _annotationManager?.addLine(
+          id: 'segment_$i',
+          points: points,
+          color: colorHex,
+          width: 5.0,
+          opacity: 1.0,
+          join: 'round',
+        );
+      }
+    }
   }
+
+  if (mounted) setState(() => _routePoints = allPoints);
+
+  final activeSegment = _findActiveSegment();
+  _navService.configure(
+    destination: LatLng(widget.destLat, widget.destLon),
+    routePoints: allPoints,
+    activeSegment: activeSegment,
+  );
+
+  await Future.delayed(const Duration(milliseconds: 300));
+  _ajusterCamera();
+}
 
   Future<List<LatLng>> _getRoutePoints(
       double fromLat, double fromLon, double toLat, double toLon,
@@ -273,59 +300,52 @@ class _NavigationScreenState extends State<NavigationScreen>
     }
   }
 
-  void _placerMarqueurs() {
-    final markers = <Marker>{};
-
-    if (_userLat != null && _userLon != null) {
-      markers.add(Marker(
-        markerId: const MarkerId('user'),
-        position: LatLng(_userLat!, _userLon!),
-        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
-        infoWindow: const InfoWindow(title: 'Ma position'),
-      ));
-    }
-
-    if (_liveUserPosition != null) {
-      markers.add(Marker(
-        markerId: const MarkerId('live_user'),
-        position: _liveUserPosition!,
-        icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
-        anchor: const Offset(0.5, 0.5),
-        infoWindow: const InfoWindow(title: 'Position actuelle'),
-      ));
-    }
-
-    final segmentsTransport = _segmentsTransport;
-    for (int i = 0; i < segmentsTransport.length; i++) {
-      final s = segmentsTransport[i];
-      if (s.gare != null) {
-        markers.add(Marker(
-          markerId: MarkerId('gare_$i'),
-          position: LatLng(s.deLatitude, s.deLongitude),
-          icon: BitmapDescriptor.defaultMarkerWithHue(
-            s.gare!.type.name == 'woroWoro'
-                ? BitmapDescriptor.hueOrange
-                : s.gare!.type.name == 'gbaka'
-                    ? BitmapDescriptor.hueGreen
-                    : BitmapDescriptor.hueBlue,
-          ),
-          infoWindow: InfoWindow(
-            title: '${s.gare!.emoji} ${s.gare!.nom}',
-            snippet: '${s.gare!.prixMoyen} FCFA',
-          ),
-        ));
-      }
-    }
-
-    markers.add(Marker(
-      markerId: const MarkerId('destination'),
-      position: LatLng(widget.destLat, widget.destLon),
-      icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueRed),
-      infoWindow: const InfoWindow(title: 'Destination'),
-    ));
-
-    if (mounted) setState(() => _markers = markers);
+Future<void> _placerMarqueurs() async {
+  if (_userLat != null && _userLon != null) {
+    final symbol = await _annotationManager?.addMarker(
+      id: 'depart',
+      position: LatLng(_userLat!, _userLon!),
+      imageName: '_circle_depart',
+      size: 1.4,
+    );
+    if (symbol != null) _symbols['depart'] = symbol;
   }
+
+  if (_liveUserPosition != null) {
+    final symbol = await _annotationManager?.addMarker(
+      id: 'live_user',
+      position: _liveUserPosition!,
+      imageName: '_icon_user_position',
+    );
+    if (symbol != null) _symbols['live_user'] = symbol;
+  }
+
+  final segmentsTransport = _segmentsTransport;
+  for (int i = 0; i < segmentsTransport.length; i++) {
+    final s = segmentsTransport[i];
+    if (s.gare != null) {
+      final color = s.gare!.type.name == 'woroWoro'
+          ? '#FF6B2B'
+          : s.gare!.type.name == 'gbaka'
+              ? '#00C896'
+              : '#2196F3';
+      final symbol = await _annotationManager?.addMarker(
+        id: 'gare_$i',
+        position: LatLng(s.deLatitude, s.deLongitude),
+        imageName: '_circle_$color',
+      );
+      if (symbol != null) _symbols['gare_$i'] = symbol;
+    }
+  }
+
+  final destSymbol = await _annotationManager?.addMarker(
+    id: 'destination',
+    position: LatLng(widget.destLat, widget.destLon),
+    imageName: '_circle_arrivee',
+    size: 1.6,
+  );
+  if (destSymbol != null) _symbols['destination'] = destSymbol;
+}
 
   void _ajusterCamera() {
     if (_routePoints.isEmpty || _mapController == null) return;
@@ -348,7 +368,7 @@ class _NavigationScreenState extends State<NavigationScreen>
           southwest: LatLng(minLat - 0.003, minLon - 0.003),
           northeast: LatLng(maxLat + 0.003, maxLon + 0.003),
         ),
-        100,
+        left: 100, top: 100, right: 100, bottom: 100,
       ),
     );
   }
@@ -462,8 +482,8 @@ class _NavigationScreenState extends State<NavigationScreen>
     return Scaffold(
       body: Stack(
         children: [
-          GoogleMap(
-            key: const ValueKey('navigation_google_map'),
+          MapLibreMap(
+            key: const ValueKey('navigation_maplibre_map'),
             initialCameraPosition: CameraPosition(
               target: LatLng(
                 _userLat ?? widget.destLat,
@@ -471,17 +491,26 @@ class _NavigationScreenState extends State<NavigationScreen>
               ),
               zoom: 14,
             ),
+            styleString: MapConfig.styleUrl,
             onMapCreated: (controller) {
               _mapController = controller;
-              controller.setMapStyle(
-                  _isNight ? AppTheme.mapStyleNight : AppTheme.mapStyleDay);
-              if (_routePoints.isNotEmpty) _ajusterCamera();
+              _annotationManager = MapAnnotationManager(controller);
             },
-            polylines: _polylines,
-            markers: _markers,
+            onStyleLoadedCallback: () async {
+              await _annotationManager?.addColoredCircleImage('_circle_#FF6B2B', const Color(0xFFFF6B2B), 24);
+              await _annotationManager?.addColoredCircleImage('_circle_#00C896', const Color(0xFF00C896), 24);
+              await _annotationManager?.addColoredCircleImage('_circle_#2196F3', const Color(0xFF2196F3), 24);
+              await _annotationManager?.addColoredCircleImage('_circle_#F44336', const Color(0xFFF44336), 24);
+              await _annotationManager?.addColoredCircleImage('_circle_#FFEB3B', const Color(0xFFFFEB3B), 24);
+              await _annotationManager?.addColoredCircleImage('_circle_depart', const Color(0xFF00C896), 32);
+              await _annotationManager?.addColoredCircleImage('_circle_arrivee', const Color(0xFFFF6B2B), 32);
+            },
+            onCameraMove: (position) {},
+            onCameraIdle: () {},
             myLocationEnabled: true,
-            myLocationButtonEnabled: false,
-            zoomControlsEnabled: false,
+            compassEnabled: false,
+            logoEnabled: false,
+            scaleControlEnabled: false,
           ),
 
           Positioned(
@@ -872,9 +901,6 @@ class _NavigationScreenState extends State<NavigationScreen>
                 ],
               ),
             ),
-            // ── Guide IA animé ──
-            if (GuideService().isActive)
-              Positioned.fill(child: const AiGuideOverlay()),
           ],
         ),
       ),
@@ -938,7 +964,7 @@ class _NavigationScreenState extends State<NavigationScreen>
             mainAxisSize: MainAxisSize.min,
             children: [
               Text(
-                '${_remainingMinutes} min',
+                '$_remainingMinutes min',
                 style: TextStyle(
                   color: _textColor,
                   fontSize: 16,
@@ -1080,7 +1106,7 @@ class _NavigationScreenState extends State<NavigationScreen>
             style: TextStyle(
               color: isActive ? _textColor : _subTextColor,
               fontSize: 11,
-              fontWeight: isActive ? FontWeight.bold : FontWeight.normal,
+              fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
             ),
           ),
         ],

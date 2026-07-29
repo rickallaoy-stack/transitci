@@ -1,10 +1,9 @@
-// maps_service.dart
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
 
 class MapsService {
-  static const String apiKey = String.fromEnvironment('GOOGLE_MAPS_API_KEY');
+  static const String apiKey = '';
 
-  LatLng getInitialCameraPosition() {
+  static LatLng getInitialCameraPosition() {
     return const LatLng(5.3600, -4.0083); // Abidjan
   }
 }

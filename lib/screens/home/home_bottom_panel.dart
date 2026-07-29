@@ -18,8 +18,6 @@ class HomeBottomPanel extends StatelessWidget {
     this.onToggleDepartureMode,
     this.onResetDeparture,
     this.departureLabel,
-    this.collapsed = false,
-    this.onToggleCollapsed,
     this.conditions = const ConditionsTrafic(),
     required this.onConditionsChanged,
   });
@@ -35,15 +33,84 @@ class HomeBottomPanel extends StatelessWidget {
   final VoidCallback? onToggleDepartureMode;
   final VoidCallback? onResetDeparture;
   final String? departureLabel;
-  final bool collapsed;
-  final VoidCallback? onToggleCollapsed;
   final ConditionsTrafic conditions;
   final ValueChanged<ConditionsTrafic> onConditionsChanged;
 
-  Color get _textPrimary => isNight ? Colors.white : const Color(0xFF0A0A0A);
-  Color get _textSecondary => isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF3A3A3A);
-  Color get _textTertiary => isNight ? Colors.white.withValues(alpha: 0.6) : Colors.grey.shade600;
-  Color get _iconColor => isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF555555);
+  Color get _textPrimary =>
+      isNight ? Colors.white : const Color(0xFF0A0A0A);
+  Color get _textSecondary =>
+      isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF3A3A3A);
+  Color get _textTertiary =>
+      isNight ? Colors.white.withValues(alpha: 0.6) : Colors.grey.shade600;
+  Color get _iconColor =>
+      isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF555555);
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomPad = MediaQuery.of(context).padding.bottom;
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.32,
+      minChildSize: 0.12,
+      maxChildSize: 0.72,
+      snap: true,
+      snapSizes: const [0.12, 0.32, 0.72],
+      builder: (context, scrollController) {
+        return Container(
+          decoration: BoxDecoration(
+            color: isNight ? const Color(0xFF111111) : Colors.white,
+            borderRadius:
+                const BorderRadius.vertical(top: Radius.circular(28)),
+            boxShadow: const [
+              BoxShadow(
+                color: Colors.black26,
+                blurRadius: 30,
+                offset: Offset(0, -8),
+              ),
+            ],
+          ),
+          clipBehavior: Clip.antiAlias,
+          child: SingleChildScrollView(
+            controller: scrollController,
+            child: Padding(
+              padding: EdgeInsets.fromLTRB(20, 0, 20, bottomPad + 80),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Padding(
+                    padding: const EdgeInsets.symmetric(vertical: 12),
+                    child: Center(
+                      child: Container(
+                        width: 36,
+                        height: 4,
+                        decoration: BoxDecoration(
+                          color: isNight ? Colors.white24 : Colors.black12,
+                          borderRadius: BorderRadius.circular(2),
+                        ),
+                      ),
+                    ),
+                  ),
+                  _buildMessageAccueil(),
+                  const SizedBox(height: 10),
+                  if (hasCustomDeparture && departureLabel != null)
+                    _buildDepartureIndicator(),
+                  _buildSearchBar(),
+                  const SizedBox(height: 10),
+                  _buildSimulationPanel(),
+                  const SizedBox(height: 10),
+                  _buildGoButton(),
+                  const SizedBox(height: 14),
+                  _buildLegendeDiscrete(),
+                  const SizedBox(height: 10),
+                  _buildMenuSecondaire(),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
 
   Widget _buildMessageAccueil() {
     final h = DateTime.now().hour;
@@ -66,8 +133,6 @@ class HomeBottomPanel extends StatelessWidget {
   }
 
   Widget _buildDepartureIndicator() {
-    if (!hasCustomDeparture || departureLabel == null) return const SizedBox.shrink();
-
     return GestureDetector(
       onTap: onResetDeparture,
       child: Container(
@@ -242,8 +307,8 @@ class HomeBottomPanel extends StatelessWidget {
           ),
           borderRadius: BorderRadius.circular(14),
           boxShadow: canSearch
-              ? [
-                  const BoxShadow(
+              ? const [
+                  BoxShadow(
                     color: Color.fromRGBO(255, 107, 43, 0.4),
                     blurRadius: 20,
                     offset: Offset(0, 6),
@@ -288,12 +353,14 @@ class HomeBottomPanel extends StatelessWidget {
           child: Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              Text(t['emoji'] as String, style: const TextStyle(fontSize: 12)),
+              Text(t['emoji'] as String,
+                  style: const TextStyle(fontSize: 12)),
               const SizedBox(width: 3),
               Text(
                 t['label'] as String,
                 style: TextStyle(
-                  color: (t['color'] as Color).withValues(alpha: 0.85),
+                  color:
+                      (t['color'] as Color).withValues(alpha: 0.85),
                   fontSize: 10,
                   fontWeight: FontWeight.w500,
                 ),
@@ -314,23 +381,19 @@ class HomeBottomPanel extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                color: isNight ? AppTheme.darkSurfaceBright : Colors.grey.shade100,
+                color: isNight
+                    ? AppTheme.darkSurfaceBright
+                    : Colors.grey.shade100,
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
-                  Icon(Icons.report_outlined,
-                      size: 14,
-                      color: _iconColor),
+                  Icon(Icons.report_outlined, size: 14, color: _iconColor),
                   const SizedBox(width: 6),
-                  Text(
-                    'Signaler',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: _textTertiary,
-                    ),
-                  ),
+                  Text('Signaler',
+                      style:
+                          TextStyle(fontSize: 11, color: _textTertiary)),
                 ],
               ),
             ),
@@ -343,135 +406,26 @@ class HomeBottomPanel extends StatelessWidget {
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                color: isNight ? AppTheme.darkSurfaceBright : Colors.grey.shade100,
+                color: isNight
+                    ? AppTheme.darkSurfaceBright
+                    : Colors.grey.shade100,
                 borderRadius: BorderRadius.circular(10),
               ),
               child: Row(
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(Icons.add_location_outlined,
-                      size: 14,
-                      color: _iconColor),
+                      size: 14, color: _iconColor),
                   const SizedBox(width: 6),
-                  Text(
-                    'Ajouter arrêt',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: _textTertiary,
-                    ),
-                  ),
+                  Text('Ajouter arrêt',
+                      style:
+                          TextStyle(fontSize: 11, color: _textTertiary)),
                 ],
               ),
             ),
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildCollapsedBar(BuildContext context) {
-    return Container(
-      padding: EdgeInsets.fromLTRB(
-          16, 12, 16, MediaQuery.of(context).padding.bottom + 12),
-      decoration: BoxDecoration(
-        color: isNight ? const Color(0xFF111111) : Colors.white,
-        borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-        boxShadow: const [
-          BoxShadow(color: Colors.black26, blurRadius: 30, offset: Offset(0, -8)),
-        ],
-      ),
-      child: Row(
-        children: [
-          Container(
-            width: 36,
-            height: 4,
-            margin: const EdgeInsets.only(right: 12),
-            decoration: BoxDecoration(
-              color: isNight ? Colors.white24 : Colors.black12,
-              borderRadius: BorderRadius.circular(2),
-            ),
-          ),
-          Expanded(
-            child: Text(
-              'Où veux-tu aller ?',
-              style: TextStyle(
-                color: _textSecondary,
-                fontSize: 14,
-                fontWeight: FontWeight.w600,
-              ),
-            ),
-          ),
-          Icon(
-            Icons.keyboard_arrow_up_rounded,
-            color: _textTertiary,
-            size: 22,
-          ),
-        ],
-      ),
-    );
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onVerticalDragEnd: (details) {
-        if (onToggleCollapsed != null) {
-          final isExpanding = details.velocity.pixelsPerSecond.dy < -80;
-          if (isExpanding != collapsed) {
-            onToggleCollapsed!();
-          }
-        }
-      },
-      child: AnimatedCrossFade(
-        crossFadeState: collapsed ? CrossFadeState.showFirst : CrossFadeState.showSecond,
-        duration: const Duration(milliseconds: 280),
-        firstChild: _buildCollapsedBar(context),
-        secondChild: Container(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.of(context).size.height * 0.62,
-          ),
-          decoration: BoxDecoration(
-            color: isNight ? const Color(0xFF111111) : Colors.white,
-            borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-            boxShadow: const [
-              BoxShadow(color: Colors.black26, blurRadius: 30, offset: Offset(0, -8)),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          padding: EdgeInsets.fromLTRB(
-              20, 16, 20, MediaQuery.of(context).padding.bottom + 20),
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Center(
-                  child: Container(
-                    width: 36,
-                    height: 4,
-                    margin: const EdgeInsets.only(bottom: 16),
-                    decoration: BoxDecoration(
-                      color: isNight ? Colors.white24 : Colors.black12,
-                      borderRadius: BorderRadius.circular(2),
-                    ),
-                  ),
-                ),
-                _buildMessageAccueil(),
-                const SizedBox(height: 10),
-                _buildDepartureIndicator(),
-                _buildSearchBar(),
-                const SizedBox(height: 10),
-                _buildSimulationPanel(),
-                const SizedBox(height: 10),
-                _buildGoButton(),
-                const SizedBox(height: 14),
-                _buildLegendeDiscrete(),
-                const SizedBox(height: 10),
-                _buildMenuSecondaire(),
-              ],
-            ),
-          ),
-        ),
-      ),
     );
   }
 }

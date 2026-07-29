@@ -2,13 +2,15 @@ import 'dart:async';
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:geolocator/geolocator.dart';
 import 'home/home_bottom_panel.dart';
 import 'home/home_header.dart';
 import 'home/home_map_controls.dart';
 import 'home/home_map_view.dart';
 import 'home/home_overlays.dart';
+import 'passager/profile_screen.dart';
+import '../core/map_annotation_manager.dart';
 import '../services/cluster_service.dart';
 import '../services/location_service.dart';
 import '../services/supabase_service.dart';
@@ -23,8 +25,12 @@ import '../models/gare.dart';
 import '../models/ligne.dart';
 import '../models/conditions_trafic.dart';
 import '../app_theme.dart';
+import '../core/map_config.dart';
 import '../widgets/ai_guide_overlay.dart';
 import 'results_screen.dart';
+
+// ── Onglets navbar ─────────────────────────────────────────────────
+enum _NavTab { accueil, itineraires, qr, lignes, profil }
 
 class HomeScreen extends StatefulWidget {
   const HomeScreen({super.key});
@@ -35,7 +41,19 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
-  GoogleMapController? _mapController;
+
+  // ── Navigation ──────────────────────────────────────────────────
+  _NavTab _currentTab = _NavTab.accueil;
+
+  // ── Carte ───────────────────────────────────────────────────────
+  MapLibreMapController? _mapController;
+  MapAnnotationManager? _annotationManager;
+
+  // ── État style MapLibre ─────────────────────────────────────────
+  bool _styleLoaded = false;
+  final Completer<void> _styleReadyCompleter = Completer<void>();
+
+  // ── État général ────────────────────────────────────────────────
   Position? _currentPosition;
   double? _destLat;
   double? _destLon;
@@ -44,127 +62,64 @@ class _HomeScreenState extends State<HomeScreen>
   bool _isSearching = false;
   bool _autoTheme = false;
   String? _errorMessage;
-  Set<Marker> _markers = {};
-  Set<Marker> _clusterMarkers = {};
-  Set<Marker> _overlayMarkers = {};
-  final Set<Polyline> _polylines = {};
+
+  // ── Markers MapLibre ────────────────────────────────────────────
+  final Map<String, Symbol> _clusterSymbols = {};
+  final Map<String, Symbol> _overlaySymbols = {};
+  String _markerSignature = '';
+
+  // ── Timers & streams ────────────────────────────────────────────
   Timer? _vehiculeTimer;
   StreamSubscription<Position>? _positionStreamSub;
   bool _positionStreamStarted = false;
   bool _followUser = false;
   bool _isLoadingVehicles = false;
-  List<ArretSignale> _arretsSignales = [];
-  List<Ligne> _lignesActives = [];
-  BitmapDescriptor? _iconUserPosition;
-  BitmapDescriptor? _iconUserPositionPulse;
   Timer? _cameraDebounce;
-  String _markerSignature = '';
-  bool _panelExpanded = true;
   DateTime? _lastPositionUpdate;
   static const _positionThrottle = Duration(milliseconds: 1000);
 
-  /// Conditions de simulation (pluie / embouteillages) appliquées au calcul
-  /// des trajets, pilotées depuis le panneau du bas.
+  // ── Données ─────────────────────────────────────────────────────
+  List<ArretSignale> _arretsSignales = [];
+  List<Ligne> _lignesActives = [];
+
+  // ── Icônes ──────────────────────────────────────────────────────
+  Uint8List? _iconUserPosition;
+  Uint8List? _iconUserPositionPulse;
+
+  // ── Conditions trafic ───────────────────────────────────────────
   ConditionsTrafic _conditions = const ConditionsTrafic();
 
-  // Controllers d'animation
-  late AnimationController _panelController;
-  late Animation<double> _panelAnimation;
-  late Animation<Offset> _slideAnimation;
-
-  static const CameraPosition _defaultPosition = CameraPosition(
-    target: LatLng(5.3600, -4.0083),
-    zoom: 13,
-  );
-
-  final String _mapStyleDay = AppTheme.mapStyleDay;
-
-  bool get _isNight {
-    if (!_autoTheme) return false; // mode jour par défaut
-    final h = DateTime.now().hour;
-    return h >= 19 || h < 6;
-  }
-
-  String get _mapStyle => _isNight ? AppTheme.mapStyleNight : _mapStyleDay;
-
-  /// Origine par défaut (Abidjan) utilisée quand la géolocalisation du
-  /// navigateur web est indisponible/refusée — sinon le bouton reste
-  /// désactivé (onTap: null) et le routing ne se déclenche jamais.
-  static const LatLng _origineParDefaut = LatLng(5.3600, -4.0083);
-
-  bool get _canSearch =>
-      _destNom != null && _destLat != null && _destLon != null;
-
+  // ── Départ personnalisé ─────────────────────────────────────────
   LatLng? _departurePosition;
   String? _departureLabel;
   bool _selectingDepartureMode = false;
 
+  // ── Caméra par défaut ───────────────────────────────────────────
+  static const CameraPosition _defaultPosition = CameraPosition(
+    target: LatLng(5.3600, -4.0083),
+    zoom: 13,
+  );
+  static const LatLng _origineParDefaut = LatLng(5.3600, -4.0083);
+
+  // ── Getters ─────────────────────────────────────────────────────
+  bool get _isNight {
+    if (!_autoTheme) return false;
+    final h = DateTime.now().hour;
+    return h >= 19 || h < 6;
+  }
+
+  bool get _canSearch =>
+      _destNom != null && _destLat != null && _destLon != null;
+  bool get _hasCustomDeparture => _departurePosition != null;
+
   LatLng get _originPosition {
     if (_departurePosition != null) return _departurePosition!;
-    if (_currentPosition != null) {
+    if (_currentPosition != null)
       return LatLng(_currentPosition!.latitude, _currentPosition!.longitude);
-    }
     return _origineParDefaut;
   }
 
-  bool get _hasCustomDeparture => _departurePosition != null;
-
-  void _setDeparturePosition(LatLng position, {String? label}) {
-    setState(() {
-      _departurePosition = position;
-      _departureLabel = label ?? 'Départ personnalisé';
-      _selectingDepartureMode = false;
-    });
-    _addDepartureMarker(position);
-    _mapController?.animateCamera(CameraUpdate.newLatLngZoom(position, 15));
-  }
-
-  void _clearDeparturePosition() {
-    setState(() {
-      _departurePosition = null;
-      _departureLabel = null;
-      _selectingDepartureMode = false;
-    });
-    if (_currentPosition != null) {
-      _updateUserMarker();
-    }
-    _refreshMarkers();
-  }
-
-  void _toggleDepartureSelectionMode() {
-    if (_selectingDepartureMode) {
-      setState(() => _selectingDepartureMode = false);
-    } else {
-      setState(() => _selectingDepartureMode = true);
-      HapticFeedback.mediumImpact();
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(
-          content: Text('Appuie long sur la carte pour choisir le point de départ'),
-          duration: Duration(seconds: 3),
-        ),
-      );
-    }
-  }
-
-  void _addDepartureMarker(LatLng position) {
-    final nouveaux = Set<Marker>.from(_overlayMarkers);
-    nouveaux.removeWhere((m) => m.markerId.value == 'departure_custom');
-    nouveaux.add(Marker(
-      markerId: const MarkerId('departure_custom'),
-      position: position,
-      infoWindow: InfoWindow(title: 'Départ', snippet: _departureLabel),
-      icon: BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueOrange),
-    ));
-    _overlayMarkers = nouveaux;
-    _refreshMarkers();
-  }
-
-  Future<void> _loadSettings() async {
-    final auto = await SettingsService.getAutoTheme();
-    if (!mounted) return;
-    setState(() => _autoTheme = auto);
-  }
-
+  // ── Init ────────────────────────────────────────────────────────
   bool _iconsInitialized = false;
 
   @override
@@ -173,22 +128,6 @@ class _HomeScreenState extends State<HomeScreen>
     WidgetsBinding.instance.addObserver(this);
     _loadSettings();
     _chargerGtfsEnArrierePlan();
-
-    _panelController = AnimationController(
-      vsync: this,
-      duration: const Duration(milliseconds: 600),
-    );
-
-    _panelAnimation = CurvedAnimation(
-      parent: _panelController,
-      curve: Curves.easeOutCubic,
-    );
-
-    _slideAnimation = Tween<Offset>(
-      begin: const Offset(0, 1),
-      end: Offset.zero,
-    ).animate(_panelAnimation);
-
     GuideService().start();
   }
 
@@ -201,62 +140,76 @@ class _HomeScreenState extends State<HomeScreen>
     }
   }
 
-  Future<void> _preloadIcons() async {
-    _iconUserPosition = await _createDotMarker(const Color(0xFF00C896));
-    _iconUserPositionPulse =
-        await _createPulsingDotMarker(const Color(0xFF00C896));
+  Future<void> _loadSettings() async {
+    final auto = await SettingsService.getAutoTheme();
+    if (!mounted) return;
+    setState(() => _autoTheme = auto);
+  }
 
+  Future<void> _preloadIcons() async {
+    _iconUserPosition = await _createCircleMarker(const Color(0xFF00C896), 20);
+    _iconUserPositionPulse = await _createCircleMarker(
+        const Color(0xFF00C896).withAlpha((0.18 * 255).round()), 40);
     if (mounted) setState(() {});
   }
 
-  Future<BitmapDescriptor> _createDotMarker(Color color) async {
-    const int size = 40;
+  Future<Uint8List> _createCircleMarker(Color color, int size) async {
     final recorder = ui.PictureRecorder();
-    final canvas =
-        Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()));
-    final paint = Paint()..color = color;
-    canvas.drawCircle(const Offset(size / 2, size / 2), size * 0.2, paint);
+    final canvas = Canvas(
+        recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()));
     canvas.drawCircle(
-      const Offset(size / 2, size / 2),
-      size * 0.2,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 3,
-    );
-
+        Offset(size / 2, size / 2), size * 0.4, Paint()..color = color);
     final image = await recorder.endRecording().toImage(size, size);
     final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    return BitmapDescriptor.bytes(bytes!.buffer.asUint8List());
+    return bytes!.buffer.asUint8List();
   }
 
-  Future<BitmapDescriptor> _createPulsingDotMarker(Color color) async {
-    const int size = 66;
-    final recorder = ui.PictureRecorder();
-    final canvas =
-        Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()));
+  // ── Chargement style MapLibre ────────────────────────────────────
 
-    // Outer pale ring
-    final ringPaint = Paint()..color = color.withAlpha((0.18 * 255).round());
-    canvas.drawCircle(const Offset(size / 2, size / 2), size * 0.28, ringPaint);
+  Future<void> _onStyleLoaded() async {
+    // Délai pour laisser le moteur natif finaliser
+    await Future.delayed(const Duration(milliseconds: 800)); // était 500, on monte à 800
+    if (!mounted || _annotationManager == null) return;
 
-    // Inner solid dot
-    final dotPaint = Paint()..color = color;
-    canvas.drawCircle(const Offset(size / 2, size / 2), size * 0.16, dotPaint);
+    try {
+      if (_iconUserPosition != null)
+        await _annotationManager!.addImage('_icon_user_position', _iconUserPosition!);
+      if (_iconUserPositionPulse != null)
+        await _annotationManager!.addImage('_icon_user_position_pulse', _iconUserPositionPulse!);
+      await _annotationManager!.addColoredCircleImage('_circle_#FF6B2B', const Color(0xFFFF6B2B), 24);
+      await _annotationManager!.addColoredCircleImage('_circle_#00C896', const Color(0xFF00C896), 24);
+      await _annotationManager!.addColoredCircleImage('_circle_#2196F3', const Color(0xFF2196F3), 24);
+      await _annotationManager!.addColoredCircleImage('_circle_#F44336', const Color(0xFFF44336), 24);
+      await _annotationManager!.addColoredCircleImage('_circle_#9C27B0', const Color(0xFF9C27B0), 24);
+      await _annotationManager!.addColoredCircleImage('_circle_#FFEB3B', const Color(0xFFFFEB3B), 24);
 
-    // White border
-    canvas.drawCircle(
-      const Offset(size / 2, size / 2),
-      size * 0.16,
-      Paint()
-        ..color = Colors.white
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = 4,
-    );
+      if (!_styleReadyCompleter.isCompleted) _styleReadyCompleter.complete();
+      setState(() => _styleLoaded = true);
+      await _updateUserMarker();
+      ClusterService.onCameraIdle();
+      await _chargerArretsSignales();
+      await _chargerVehiculesLive();
+    } catch (e) {
+      debugPrint('⚠️ onStyleLoaded erreur: $e');
+      await Future.delayed(const Duration(milliseconds: 800));
+if (mounted && !_styleReadyCompleter.isCompleted) {
+          _styleReadyCompleter.complete();
+          setState(() => _styleLoaded = true);
+          await _updateUserMarker();
+          ClusterService.onCameraIdle();
+        }
+    }
+  }
 
-    final image = await recorder.endRecording().toImage(size, size);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    return BitmapDescriptor.bytes(bytes!.buffer.asUint8List());
+  // ── Chargement données ───────────────────────────────────────────
+
+  Future<void> _chargerGtfsEnArrierePlan() async {
+    try {
+      await GtfsLoader.instance.initialize();
+      debugPrint('✅ GTFS chargé : ${GtfsLoader.instance.lignes.length} lignes');
+    } catch (e) {
+      debugPrint('⚠️ GTFS erreur : $e');
+    }
   }
 
   Future<void> _chargerLignesSupabase() async {
@@ -272,16 +225,13 @@ class _HomeScreenState extends State<HomeScreen>
 
     final lignesMockSansSOTRA =
         lignesMock.where((l) => l.type != TransportType.sotra).toList();
-
     final gtfsLignes = GtfsLoader.instance.lignes;
-    final lignesGtfs = gtfsLignes.where((l) => l.type != TransportType.sotra).toList();
-    final lignesGtfsSotra = gtfsLignes.where((l) => l.type == TransportType.sotra).toList();
+    final lignesGtfs =
+        gtfsLignes.where((l) => l.type != TransportType.sotra).toList();
+    final lignesGtfsSotra =
+        gtfsLignes.where((l) => l.type == TransportType.sotra).toList();
 
-    final candidates = <Ligne>[
-      ...lignesGtfs,
-      ...lignesMockSansSOTRA,
-    ];
-
+    final candidates = <Ligne>[...lignesGtfs, ...lignesMockSansSOTRA];
     final deja = <String>{};
     final uniques = <Ligne>[];
     for (final l in candidates) {
@@ -289,7 +239,6 @@ class _HomeScreenState extends State<HomeScreen>
       if (!deja.add(l.id)) continue;
       uniques.add(l);
     }
-
     final vu = <String>{...deja};
     final ajoutSupabase = <Ligne>[];
     for (final l in lignesSupabase) {
@@ -297,15 +246,9 @@ class _HomeScreenState extends State<HomeScreen>
       if (!vu.add(l.id)) continue;
       ajoutSupabase.add(l);
     }
-
     setState(() {
-      _lignesActives = [
-        ...uniques,
-        ...lignesGtfsSotra,
-        ...ajoutSupabase,
-      ];
+      _lignesActives = [...uniques, ...lignesGtfsSotra, ...ajoutSupabase];
     });
-
     debugPrint('✅ GTFS=${lignesGtfs.length + lignesGtfsSotra.length} '
         'mock=${lignesMockSansSOTRA.length} '
         'supabase=${lignesSupabase.length} '
@@ -313,113 +256,74 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _loadPosition() async {
-    // Position OPTIONNELLE : récupérée dans une méthode dédiée (ré-appelable
-    // au retour au premier plan). Si elle échoue, on continue sans centrer.
     await _fetchPosition();
-
     if (!mounted) return;
     setState(() => _isLoading = false);
 
-    // GTFS d'abord pour garantir que les lignes/arrêts sont disponibles.
     await GtfsLoader.instance.initialize().timeout(
-      const Duration(seconds: 20),
-      onTimeout: () {},
-    );
+        const Duration(seconds: 20), onTimeout: () {});
     debugPrint('📦 GTFS initialisé: ${GtfsLoader.instance.isLoaded}');
 
-    // Supabase en parallèle (non bloquant)
     final lignesSotraFuture = SupabaseService.getLignesSotra().timeout(
-      const Duration(seconds: 15),
-      onTimeout: () => <Map<String, dynamic>>[],
-    );
+        const Duration(seconds: 15), onTimeout: () => <Map<String, dynamic>>[]);
     final supabaseTask = _chargerLignesSupabase().timeout(
-      const Duration(seconds: 15),
-      onTimeout: () {},
-    );
+        const Duration(seconds: 15), onTimeout: () {});
 
-    // Centre de la carte : position si dispo, sinon position par défaut
     final center = _currentPosition != null
         ? LatLng(_currentPosition!.latitude, _currentPosition!.longitude)
         : _defaultPosition.target;
 
     final lignesSotra = await lignesSotraFuture;
-
-    // S'assure que les lignes Supabase sont chargées avant ClusterService
     await supabaseTask;
 
-    debugPrint('🧭 lignesActives=${_lignesActives.length} '
-        'mock=${lignesMock.where((l)=>l.type!=TransportType.sotra).length} '
-        'sotra=${_lignesActives.where((l)=>l.type==TransportType.sotra).length}');
+    debugPrint('🧭 lignesActives=${_lignesActives.length}');
 
-    final arretsSupabase = lignesSotra
-        .map((l) => <String, dynamic>{
-              'latitude': l['lat_depart'] ?? l['latitude'],
-              'longitude': l['lon_depart'] ?? l['longitude'],
-              'nom': '${l['nom']} — ${l['terminus_depart']}',
-              'ligne': l['nom'],
-              'prix': l['prix'] ?? 200,
-            })
-        .toList();
+    final arretsSupabase = lignesSotra.map((l) => <String, dynamic>{
+      'latitude': l['lat_depart'] ?? l['latitude'],
+      'longitude': l['lon_depart'] ?? l['longitude'],
+      'nom': '${l['nom']} — ${l['terminus_depart']}',
+      'ligne': l['nom'],
+      'prix': l['prix'] ?? 200,
+    }).toList();
+
+    // Attendre que le style MapLibre soit prêt avant le cluster
+    await _styleReadyCompleter.future;
 
     ClusterService.initialiser(
       onMarkersUpdated: _onClusterMarkersUpdated,
       lignes: _lignesActives,
       arretsSupabase: arretsSupabase,
     );
-    ClusterService.mettreAJourCamera(
-      CameraPosition(target: center, zoom: 14),
-    );
+    if (_mapController != null) {
+      ClusterService.mettreAJourCamera(CameraPosition(target: center, zoom: 14));
+    }
     ClusterService.onCameraIdle();
 
     await _chargerArretsSignales();
-
-    // Charger les positions des véhicules (chauffeurs) et démarrer un timer
     _chargerVehiculesLive();
     _vehiculeTimer = Timer.periodic(
         const Duration(seconds: 30), (_) => _chargerVehiculesLive());
-
-    // Slide up du panel après chargement
-    await Future.delayed(const Duration(milliseconds: 400));
-    _panelController.forward();
-
-    // Le flux de position temps réel est démarré dans _fetchPosition()
-    // (une seule fois, guardé par _positionStreamStarted).
   }
 
-  /// Récupère la position de manière isolée et ré-appelable (1er lancement et
-  /// retour au premier plan). En cas d'échec, affiche un message d'erreur avec
-  /// un accès direct aux paramètres, sans bloquer le reste de l'app.
   Future<void> _fetchPosition() async {
     try {
       final position = await LocationService.getCurrentPosition();
       if (!mounted) return;
       final etaitNull = _currentPosition == null;
-      setState(() {
-        _currentPosition = position;
-        _errorMessage = null;
-      });
-      _mapController?.animateCamera(
-        CameraUpdate.newLatLngZoom(
-          LatLng(position.latitude, position.longitude),
-          14,
-        ),
-      );
+      setState(() { _currentPosition = position; _errorMessage = null; });
+      _mapController?.animateCamera(CameraUpdate.newLatLngZoom(
+          LatLng(position.latitude, position.longitude), 14));
       _updateUserMarker();
       _startPositionStream();
-      if (etaitNull && _clusterMarkers.isNotEmpty) {
-        ClusterService.mettreAJourCamera(
-          CameraPosition(
-            target: LatLng(position.latitude, position.longitude),
-            zoom: 14,
-          ),
-        );
+      if (etaitNull && _clusterSymbols.isNotEmpty) {
+        ClusterService.mettreAJourCamera(CameraPosition(
+            target: LatLng(position.latitude, position.longitude), zoom: 14));
       }
     } catch (e) {
       debugPrint('⚠️ Position indisponible: $e');
       if (mounted) {
         setState(() => _errorMessage =
-            'Position GPS indisponible (permission/GPS). Ouvre les paramètres '
-            "pour autoriser la localisation, puis reviens dans l'app.");
+            'Position GPS indisponible. Ouvre les paramètres pour autoriser la localisation.');
       }
     }
   }
@@ -427,103 +331,120 @@ class _HomeScreenState extends State<HomeScreen>
   void _startPositionStream() {
     if (_positionStreamStarted || _currentPosition == null) return;
     _positionStreamStarted = true;
-
     _positionStreamSub = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
-        accuracy: LocationAccuracy.best,
-        distanceFilter: 50,
-      ),
+          accuracy: LocationAccuracy.best, distanceFilter: 50),
     ).listen((pos) {
       if (!mounted) return;
-
       final now = DateTime.now();
       if (_lastPositionUpdate != null &&
-          now.difference(_lastPositionUpdate!) < _positionThrottle) {
-        return;
-      }
+          now.difference(_lastPositionUpdate!) < _positionThrottle) return;
       _lastPositionUpdate = now;
-
       _currentPosition = pos;
       _updateUserMarker();
       if (_followUser && _mapController != null) {
-        _mapController!.animateCamera(
-          CameraUpdate.newLatLngZoom(
-            LatLng(pos.latitude, pos.longitude),
-            16,
-          ),
-        );
+        _mapController!.animateCamera(CameraUpdate.newLatLngZoom(
+            LatLng(pos.latitude, pos.longitude), 16));
       }
     });
   }
 
+  // ── Markers ─────────────────────────────────────────────────────
+
   void _refreshMarkers() {
     if (!mounted) return;
-
-    final merged = <MarkerId, Marker>{};
-    for (final marker in _clusterMarkers) {
-      merged[marker.markerId] = marker;
-    }
-    for (final marker in _overlayMarkers) {
-      merged[marker.markerId] = marker;
-    }
-
-    final markers = merged.values.toSet();
-    final signature = _buildMarkerSignature(markers);
+    final merged = <String, Symbol>{};
+    for (final e in _clusterSymbols.entries) merged[e.key] = e.value;
+    for (final e in _overlaySymbols.entries) merged[e.key] = e.value;
+    final signature = _buildMarkerSignature(merged.values.toList());
     if (signature == _markerSignature) return;
-
     _markerSignature = signature;
-    setState(() => _markers = markers);
+    _annotationManager?.clearMarkers();
+    for (final e in merged.entries) {
+      _annotationManager?.addMarker(
+        id: e.key,
+        position: e.value.options.geometry ?? const LatLng(0, 0),
+        imageName: e.value.options.iconImage ?? 'none',
+        size: e.value.options.iconSize ?? 1.0,
+        rotation: e.value.options.iconRotate ?? 0.0,
+        anchor: e.value.options.iconAnchor,
+      );
+    }
   }
 
-  String _buildMarkerSignature(Set<Marker> markers) {
-    final parts = markers.map((m) {
-      final p = m.position;
-      return '${m.markerId.value}:'
-          '${p.latitude.toStringAsFixed(5)}:'
-          '${p.longitude.toStringAsFixed(5)}';
-    }).toList()
-      ..sort();
+  String _buildMarkerSignature(List<Symbol> symbols) {
+    final parts = symbols.map((s) {
+      final p = s.options.geometry;
+      if (p == null) return '';
+      return '${s.id}:${p.latitude.toStringAsFixed(5)}:${p.longitude.toStringAsFixed(5)}';
+    }).toList()..sort();
     return parts.join('|');
   }
 
-  void _onClusterMarkersUpdated(Set<Marker> markers) {
-    _clusterMarkers = markers;
+  void _onClusterMarkersUpdated(Set<Symbol> symbols) {
+    _clusterSymbols.clear();
+    for (final s in symbols) _clusterSymbols[s.id] = s;
     _refreshMarkers();
   }
+
+  Future<void> _updateUserMarker() async {
+    if (!_styleLoaded || _currentPosition == null) return;
+    const userId = 'user_position';
+    await _annotationManager?.removeMarker(userId);
+    if (_iconUserPosition != null) {
+      await _annotationManager?.addMarker(
+        id: userId,
+        position: LatLng(_currentPosition!.latitude, _currentPosition!.longitude),
+        imageName: '_icon_user_position_pulse',
+      );
+    }
+    _refreshMarkers();
+  }
+
+  Future<void> _addDepartureMarker(LatLng position) async {
+    await _annotationManager?.removeMarker('departure_custom');
+    if (_annotationManager != null && _iconUserPosition != null) {
+      await _annotationManager!.addMarker(
+        id: 'departure_custom',
+        position: position,
+        imageName: '_icon_user_position',
+      );
+    }
+    _refreshMarkers();
+  }
+
+  // ── Arrêts signalés ─────────────────────────────────────────────
 
   Future<void> _chargerArretsSignales() async {
     if (_currentPosition == null) return;
     final arrets = await CrowdsourcingService.getArretsProches(
-      lat: _currentPosition!.latitude,
-      lon: _currentPosition!.longitude,
-    );
+        lat: _currentPosition!.latitude, lon: _currentPosition!.longitude);
     _arretsSignales = arrets;
-    _ajouterMarqueursSignales();
+    await _ajouterMarqueursSignales();
   }
 
-  void _ajouterMarqueursSignales() {
-    final nouveauxMarqueurs = Set<Marker>.from(_overlayMarkers);
+  Future<void> _ajouterMarqueursSignales() async {
+    if (!_styleLoaded) return;
+    final nouveaux = <String, Symbol>{};
+    for (final e in _overlaySymbols.entries) {
+      if (!e.key.startsWith('signale_')) nouveaux[e.key] = e.value;
+    }
     for (int i = 0; i < _arretsSignales.length; i++) {
       final a = _arretsSignales[i];
-      nouveauxMarqueurs.add(Marker(
-        markerId: MarkerId('signale_$i'),
+      final color = a.statut == 'valide' ? '#00C896' : '#9C27B0';
+      final marker = await _annotationManager?.addMarker(
+        id: 'signale_$i',
         position: LatLng(a.latitude, a.longitude),
-        icon: BitmapDescriptor.defaultMarkerWithHue(
-          a.statut == 'valide'
-              ? BitmapDescriptor.hueGreen
-              : BitmapDescriptor.hueViolet,
-        ),
-        infoWindow: InfoWindow(
-          title: '📌 ${a.nom}',
-          snippet: a.statut == 'valide'
-              ? '✅ Validé par la communauté'
-              : '⏳ En attente de validation',
-        ),
-      ));
+        imageName: '_circle_$color',
+      );
+      if (marker != null) nouveaux['signale_$i'] = marker;
     }
-    _overlayMarkers = nouveauxMarqueurs;
+    _overlaySymbols.clear();
+    _overlaySymbols.addAll(nouveaux);
     _refreshMarkers();
   }
+
+  // ── Signalement ─────────────────────────────────────────────────
 
   void _ouvrirSignalerArret({required SignalerArretMode mode}) {
     if (_currentPosition == null) return;
@@ -542,42 +463,62 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
-  void _ouvrirSignalerProbleme() {
-    _ouvrirSignalerArret(mode: SignalerArretMode.probleme);
+  void _ouvrirSignalerProbleme() =>
+      _ouvrirSignalerArret(mode: SignalerArretMode.probleme);
+  void _ouvrirAjouterArret() =>
+      _ouvrirSignalerArret(mode: SignalerArretMode.ajout);
+
+  // ── Départ personnalisé ─────────────────────────────────────────
+
+  void _setDeparturePosition(LatLng position, {String? label}) {
+    setState(() {
+      _departurePosition = position;
+      _departureLabel = label ?? 'Départ personnalisé';
+      _selectingDepartureMode = false;
+    });
+    _addDepartureMarker(position);
+    _mapController?.animateCamera(CameraUpdate.newLatLngZoom(position, 15));
   }
 
-  void _ouvrirAjouterArret() {
-    _ouvrirSignalerArret(mode: SignalerArretMode.ajout);
+  void _clearDeparturePosition() {
+    setState(() {
+      _departurePosition = null;
+      _departureLabel = null;
+      _selectingDepartureMode = false;
+    });
+    if (_currentPosition != null) _updateUserMarker();
+    _refreshMarkers();
   }
 
-  Future<void> _chargerGtfsEnArrierePlan() async {
-    try {
-      await GtfsLoader.instance.initialize();
-      debugPrint('✅ GTFS chargé : ${GtfsLoader.instance.lignes.length} lignes');
-    } catch (e) {
-      debugPrint('⚠️ GTFS erreur : $e');
+  void _toggleDepartureSelectionMode() {
+    if (_selectingDepartureMode) {
+      setState(() => _selectingDepartureMode = false);
+    } else {
+      setState(() => _selectingDepartureMode = true);
+      HapticFeedback.mediumImpact();
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('Appuie long sur la carte pour choisir le point de départ'),
+          duration: Duration(seconds: 3),
+        ),
+      );
     }
   }
+
+  // ── Routing ─────────────────────────────────────────────────────
 
   Future<void> _onDestinationSubmitted(
       String nom, double destLat, double destLon) async {
     setState(() => _isSearching = true);
-
-    // Laisse Flutter peindre l'overlay de recherche avant le calcul
-    // (qui reste synchrone) : évite le freeze visuel et l'absence d'animation.
     await Future.microtask(() {});
 
     final originLat = _originPosition.latitude;
     final originLon = _originPosition.longitude;
 
-    final lignes = _lignesActives;
-
     final trajets = RoutingService.calculerTrajets(
-      userLat: originLat,
-      userLon: originLon,
-      destLat: destLat,
-      destLon: destLon,
-      lignes: lignes,
+      userLat: originLat, userLon: originLon,
+      destLat: destLat, destLon: destLon,
+      lignes: _lignesActives,
       heure: DateTime.now().hour,
       conditions: _conditions,
     );
@@ -585,33 +526,26 @@ class _HomeScreenState extends State<HomeScreen>
     setState(() => _isSearching = false);
 
     if (trajets.isNotEmpty && _mapController != null) {
-      final bounds = _calculerBounds(
-        userLat: originLat,
-        userLon: originLon,
-        destLat: destLat,
-        destLon: destLon,
-      );
-      await _mapController!.animateCamera(
-        CameraUpdate.newLatLngBounds(bounds, 80),
-      );
+      await _mapController!.animateCamera(CameraUpdate.newLatLngBounds(
+        _calculerBounds(
+            userLat: originLat, userLon: originLon,
+            destLat: destLat, destLon: destLon),
+        left: 80, top: 80, right: 80, bottom: 80,
+      ));
     }
 
     if (!mounted) return;
     Navigator.push(context, PageRouteBuilder(
       pageBuilder: (_, animation, __) => ResultsScreen(
-        trajets: trajets,
-        destination: nom,
-        destLat: destLat,
-        destLon: destLon,
-        userLat: originLat,
-        userLon: originLon,
+        trajets: trajets, destination: nom,
+        destLat: destLat, destLon: destLon,
+        userLat: originLat, userLon: originLon,
         conditions: _conditions,
       ),
       transitionsBuilder: (_, animation, __, child) => SlideTransition(
         position: Tween<Offset>(
           begin: const Offset(0, 1), end: Offset.zero,
-        ).animate(CurvedAnimation(
-            parent: animation, curve: Curves.easeOutCubic)),
+        ).animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
         child: child,
       ),
       transitionDuration: const Duration(milliseconds: 500),
@@ -634,25 +568,71 @@ class _HomeScreenState extends State<HomeScreen>
     );
   }
 
+  // ── Actions navbar ───────────────────────────────────────────────
+
+  void _onNavTap(_NavTab tab) {
+    if (tab == _NavTab.qr) { _onQrTap(); return; }
+    if (tab == _NavTab.lignes) { _showLignesSheet(); return; }
+    if (tab == _NavTab.profil) { _showProfil(); return; }
+    HapticFeedback.selectionClick();
+    setState(() => _currentTab = tab);
+    if (tab == _NavTab.itineraires) {
+      Navigator.pushNamed(context, '/passager/search');
+    }
+  }
+
+  void _onQrTap() {
+    HapticFeedback.mediumImpact();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _QrBottomSheet(isNight: _isNight),
+    );
+  }
+
+  void _showLignesSheet() {
+    HapticFeedback.selectionClick();
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => _LignesBottomSheet(lignes: _lignesActives, isNight: _isNight),
+    );
+  }
+
+  void _showProfil() {
+    HapticFeedback.selectionClick();
+    Navigator.push(context, PageRouteBuilder(
+      pageBuilder: (_, animation, __) => const PassagerProfileScreen(),
+      transitionsBuilder: (_, animation, __, child) => SlideTransition(
+        position: Tween<Offset>(begin: const Offset(1, 0), end: Offset.zero)
+            .animate(CurvedAnimation(parent: animation, curve: Curves.easeOutCubic)),
+        child: child,
+      ),
+      transitionDuration: const Duration(milliseconds: 350),
+    ));
+  }
+
+  // ── BUILD ────────────────────────────────────────────────────────
+
   @override
   Widget build(BuildContext context) {
+    final bottomPad = MediaQuery.of(context).padding.bottom;
+
     return Scaffold(
       body: Stack(
         children: [
-          // ── Carte avec hauteur réduite ──
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            bottom: _panelExpanded ? 280 : 80,
+          // ── Carte plein écran ──
+          Positioned.fill(
             child: HomeMapView(
               initialCameraPosition: _defaultPosition,
-              mapStyle: _mapStyle,
-              polylines: _polylines,
-              markers: _markers,
+              styleString: _isNight ? MapConfig.styleUrlDark : MapConfig.styleUrl,
               onMapCreated: (controller) {
                 _mapController = controller;
+                _annotationManager = MapAnnotationManager(controller);
               },
+              onStyleLoaded: _onStyleLoaded,
               onCameraMove: (position) {
                 _cameraDebounce?.cancel();
                 ClusterService.mettreAJourCamera(position);
@@ -663,19 +643,51 @@ class _HomeScreenState extends State<HomeScreen>
                   ClusterService.onCameraIdle();
                 });
               },
-              onMapTap: _selectingDepartureMode
-                  ? (position) {
-                      if (_selectingDepartureMode) {
-                        _setDeparturePosition(position);
-                      }
-                    }
+              onMapClick: _selectingDepartureMode
+                  ? (point, position) => _setDeparturePosition(position)
+                  : null,
+              onMapLongClick: _selectingDepartureMode
+                  ? (point, position) => _setDeparturePosition(position)
                   : null,
             ),
           ),
 
+          // ── Gradient haut ──
           Positioned(
-            top: 140,
+            top: 0, left: 0, right: 0, height: 200,
+            child: Container(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [
+                    _isNight ? AppTheme.darkOverlay : const Color(0xCCFFFFFF),
+                    Colors.transparent,
+                  ],
+                ),
+              ),
+            ),
+          ),
+
+          // ── Header ──
+Positioned(
+            top: MediaQuery.of(context).padding.top + 12,
+            left: 16,
             right: 16,
+            child: HomeHeader(
+              autoTheme: _autoTheme,
+              isNight: _isNight,
+              isLoading: _isLoading,
+              onAutoThemeChanged: (value) {
+                if (!mounted) return;
+                setState(() => _autoTheme = value);
+              },
+            ),
+          ),
+
+          // ── Contrôles carte ──
+          Positioned(
+            top: 200, right: 16,
             child: HomeMapControls(
               followUser: _followUser,
               onZoomIn: _zoomIn,
@@ -688,54 +700,11 @@ class _HomeScreenState extends State<HomeScreen>
             ),
           ),
 
-          // ── Overlay gradient haut ──
-          Positioned(
-            top: 0,
-            left: 0,
-            right: 0,
-            height: 180,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    _isNight
-                        ? AppTheme.darkOverlay
-                        : const Color(0xCCFFFFFF),
-                    Colors.transparent,
-                  ],
-                ),
-              ),
-            ),
-          ),
-
-          // ── Header ──
-          Positioned(
-            top: MediaQuery.of(context).padding.top + 16,
-            left: 20,
-            right: 20,
-            child: HomeHeader(
-              autoTheme: _autoTheme,
-              isNight: _isNight,
-              isLoading: _isLoading,
-              onAutoThemeChanged: (value) {
-                if (!mounted) return;
-                setState(() => _autoTheme = value);
-              },
-            ),
-          ),
-
-          // ── Loader Lottie ──
+          // ── Overlays état ──
           if (_isLoading) const HomeLoadingOverlay(),
-
-          // ── Overlay recherche en cours ──
           if (_isSearching) const HomeSearchingOverlay(),
-
-          // ── Sélection du point de départ ──
-          if (_selectingDepartureMode) const HomeDepartureSelectionOverlay(isNight: true),
-
-          // ── Bannière départ personnalisé ──
+          if (_selectingDepartureMode)
+            const HomeDepartureSelectionOverlay(isNight: true),
           if (_hasCustomDeparture && _departureLabel != null)
             HomeDepartureBanner(
               departureLabel: _departureLabel!,
@@ -743,172 +712,107 @@ class _HomeScreenState extends State<HomeScreen>
               isNight: _isNight,
             ),
 
-          // ── Erreur ──
+          // ── Erreur GPS ──
           if (_errorMessage != null)
             Positioned(
-              bottom: 220,
-              left: 20,
-              right: 20,
+              bottom: 120 + bottomPad, left: 20, right: 20,
               child: HomeErrorBanner(
                 message: _errorMessage!,
                 onSettings: () => LocationService.openAppSettings(),
               ),
             ),
 
-          // ── Panel bas animé ──
+          // ── Bottom panel DraggableScrollableSheet ──
+          HomeBottomPanel(
+            isNight: _isNight,
+            canSearch: _canSearch,
+            hasCurrentPosition: _currentPosition != null,
+            hasCustomDeparture: _hasCustomDeparture,
+            departureLabel: _departureLabel,
+            conditions: _conditions,
+            onConditionsChanged: (c) => setState(() => _conditions = c),
+            onReportProblem: _ouvrirSignalerProbleme,
+            onAddStop: _ouvrirAjouterArret,
+            onDestinationSelected: (nom, lat, lon) {
+              setState(() { _destNom = nom; _destLat = lat; _destLon = lon; });
+              _onDestinationSubmitted(nom, lat, lon);
+            },
+            onGo: _canSearch
+                ? () => _onDestinationSubmitted(_destNom!, _destLat!, _destLon!)
+                : null,
+            onToggleDepartureMode: _toggleDepartureSelectionMode,
+            onResetDeparture: _clearDeparturePosition,
+          ),
+
+          // ── Bottom Navigation Bar ──
           Positioned(
-            bottom: 0,
-            left: 0,
-            right: 0,
-            child: GestureDetector(
-              onVerticalDragUpdate: (details) {
-                if (details.primaryDelta == null) return;
-                if (details.primaryDelta! < -15 && !_panelExpanded) {
-                  setState(() => _panelExpanded = true);
-                } else if (details.primaryDelta! > 15 && _panelExpanded) {
-                  setState(() => _panelExpanded = false);
-                }
-              },
-              child: AnimatedSize(
-                duration: const Duration(milliseconds: 280),
-                curve: Curves.easeOutCubic,
-                child: SlideTransition(
-                  position: _slideAnimation,
-              child: HomeBottomPanel(
-                isNight: _isNight,
-                canSearch: _canSearch,
-                hasCurrentPosition: _currentPosition != null,
-                hasCustomDeparture: _hasCustomDeparture,
-                departureLabel: _departureLabel,
-                collapsed: !_panelExpanded,
-                conditions: _conditions,
-                onConditionsChanged: (c) {
-                  setState(() => _conditions = c);
-                },
-                onReportProblem: _ouvrirSignalerProbleme,
-                onAddStop: _ouvrirAjouterArret,
-                onDestinationSelected: (nom, lat, lon) {
-                  setState(() {
-                    _destNom = nom;
-                    _destLat = lat;
-                    _destLon = lon;
-                  });
-                  _onDestinationSubmitted(nom, lat, lon);
-                },
-                onGo: _canSearch
-                    ? () => _onDestinationSubmitted(
-                          _destNom!,
-                          _destLat!,
-                          _destLon!,
-                        )
-                    : null,
-                onToggleDepartureMode: _toggleDepartureSelectionMode,
-                onResetDeparture: _clearDeparturePosition,
-                onToggleCollapsed: () =>
-                    setState(() => _panelExpanded = !_panelExpanded),
-              ),
-                ),
-              ),
+            bottom: 0, left: 0, right: 0,
+            child: _TransitNavBar(
+              currentTab: _currentTab,
+              isNight: _isNight,
+              onTap: _onNavTap,
             ),
           ),
-          // ── Guide IA animé ──
-          // if (GuideService().isActive && GuideService().stream != null)
-            // const AiGuideOverlay(),
-
         ],
       ),
     );
   }
 
+  // ── Véhicules live ───────────────────────────────────────────────
+
   Future<void> _chargerVehiculesLive() async {
-    if (_isLoadingVehicles) return;
+    if (!_styleLoaded || _isLoadingVehicles) return;
     _isLoadingVehicles = true;
     try {
       final vehicles = await SupabaseService.getVehiculesLive();
       if (!mounted) return;
-
-      final nouveaux = Set<Marker>.from(_overlayMarkers);
       for (final v in vehicles) {
         final lat = double.tryParse(v['latitude']?.toString() ?? '') ?? 0.0;
         final lon = double.tryParse(v['longitude']?.toString() ?? '') ?? 0.0;
-        final id =
-            v['id']?.toString() ?? v['chauffeur_id']?.toString() ?? '$lat:$lon';
-        final titre = v['ligne_id']?.toString() ?? 'Véhicule';
-
-        nouveaux.removeWhere((m) => m.markerId.value == id);
-        nouveaux.add(Marker(
-          markerId: MarkerId(id),
+        final id = v['id']?.toString() ?? v['chauffeur_id']?.toString() ?? '$lat:$lon';
+        await _annotationManager?.addMarker(
+          id: id,
           position: LatLng(lat, lon),
-          infoWindow: InfoWindow(
-            title: titre,
-            snippet: 'Dernière mise à jour: ${v['updated_at'] ?? 'inconnue'}',
-          ),
-          icon:
-              BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueAzure),
-        ));
+          imageName: '_icon_user_position',
+        );
       }
-
-      _overlayMarkers = nouveaux;
-      _refreshMarkers();
     } catch (e) {
-      // ignore: avoid_print
-      // print('Erreur chargement vehicules live: $e');
+      debugPrint('Erreur chargement vehicules live: $e');
     } finally {
       _isLoadingVehicles = false;
     }
   }
 
+  // ── Zoom & Follow ────────────────────────────────────────────────
+
   Future<void> _zoomIn() async {
     if (_mapController == null) return;
-    final currentZoom = await _mapController!.getZoomLevel();
-    await _mapController!.animateCamera(CameraUpdate.zoomTo(currentZoom + 1));
+    final pos = await _mapController!.queryCameraPosition();
+    if (pos == null) return;
+    await _mapController!.animateCamera(CameraUpdate.zoomTo(pos.zoom + 1));
   }
 
   Future<void> _zoomOut() async {
     if (_mapController == null) return;
-    final currentZoom = await _mapController!.getZoomLevel();
-    await _mapController!.animateCamera(CameraUpdate.zoomTo(currentZoom - 1));
+    final pos = await _mapController!.queryCameraPosition();
+    if (pos == null) return;
+    await _mapController!.animateCamera(CameraUpdate.zoomTo(pos.zoom - 1));
   }
 
   void _toggleFollow() {
     HapticFeedback.lightImpact();
-    setState(() {
-      _followUser = !_followUser;
-    });
+    setState(() => _followUser = !_followUser);
     if (_followUser && _currentPosition != null && _mapController != null) {
-      _mapController!.animateCamera(
-        CameraUpdate.newLatLngZoom(
-          LatLng(_currentPosition!.latitude, _currentPosition!.longitude),
-          16,
-        ),
-      );
+      _mapController!.animateCamera(CameraUpdate.newLatLngZoom(
+          LatLng(_currentPosition!.latitude, _currentPosition!.longitude), 16));
     }
   }
 
-  void _updateUserMarker() {
-    if (_currentPosition == null) return;
-    const userId = 'user_position';
-    final nouveaux = Set<Marker>.from(_overlayMarkers);
-    nouveaux.removeWhere((m) => m.markerId.value == userId);
-    final iconToUse = _iconUserPositionPulse ??
-        _iconUserPosition ??
-        BitmapDescriptor.defaultMarkerWithHue(BitmapDescriptor.hueGreen);
-    nouveaux.add(Marker(
-      markerId: const MarkerId(userId),
-      position: LatLng(_currentPosition!.latitude, _currentPosition!.longitude),
-      infoWindow: const InfoWindow(title: 'Moi'),
-      anchor: const Offset(0.5, 0.5),
-      icon: iconToUse,
-    ));
-    _overlayMarkers = nouveaux;
-    _refreshMarkers();
-  }
+  // ── Lifecycle ────────────────────────────────────────────────────
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
-    // Au retour au premier plan (ex : permission changée dans les réglages),
-    // on revérifie la localisation si elle n'était pas disponible.
     if (state == AppLifecycleState.resumed && _currentPosition == null && mounted) {
       _fetchPosition();
     }
@@ -920,8 +824,326 @@ class _HomeScreenState extends State<HomeScreen>
     _cameraDebounce?.cancel();
     _vehiculeTimer?.cancel();
     _positionStreamSub?.cancel();
-    _panelController.dispose();
     _mapController?.dispose();
     super.dispose();
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Bottom Navigation Bar
+// ─────────────────────────────────────────────────────────────────
+
+class _TransitNavBar extends StatelessWidget {
+  const _TransitNavBar({
+    required this.currentTab,
+    required this.isNight,
+    required this.onTap,
+  });
+  final _NavTab currentTab;
+  final bool isNight;
+  final void Function(_NavTab) onTap;
+  static const _orange = Color(0xFFFF6B2B);
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = isNight ? const Color(0xFF111111) : Colors.white;
+    final inactive = isNight ? Colors.white38 : const Color(0xFFAAAAAA);
+    return Container(
+      decoration: BoxDecoration(
+        color: bg,
+        boxShadow: [BoxShadow(
+          color: isNight ? Colors.black54 : Colors.black12,
+          blurRadius: 20,
+          offset: const Offset(0, -4),
+        )],
+      ),
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 64,
+          child: Row(
+            children: [
+              _NavItem(icon: Icons.home_outlined, iconActive: Icons.home_rounded, label: 'Accueil', active: currentTab == _NavTab.accueil, activeColor: _orange, inactiveColor: inactive, onTap: () => onTap(_NavTab.accueil)),
+              _NavItem(icon: Icons.search_rounded, label: 'Itinéraires', active: currentTab == _NavTab.itineraires, activeColor: _orange, inactiveColor: inactive, onTap: () => onTap(_NavTab.itineraires)),
+              Expanded(
+                child: Center(
+                  child: GestureDetector(
+                    onTap: () => onTap(_NavTab.qr),
+                    child: Container(
+                      width: 56, height: 56,
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(colors: [Color(0xFFFF6B2B), Color(0xFFFF8C55)], begin: Alignment.topLeft, end: Alignment.bottomRight),
+                        shape: BoxShape.circle,
+                        boxShadow: [BoxShadow(color: Color.fromRGBO(255, 107, 43, 0.45), blurRadius: 16, offset: Offset(0, 4))],
+                      ),
+                      child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 26),
+                    ),
+                  ),
+                ),
+              ),
+              _NavItem(icon: Icons.directions_bus_outlined, iconActive: Icons.directions_bus_rounded, label: 'Lignes', active: currentTab == _NavTab.lignes, activeColor: _orange, inactiveColor: inactive, onTap: () => onTap(_NavTab.lignes)),
+              _NavItem(icon: Icons.person_outline_rounded, iconActive: Icons.person_rounded, label: 'Profil', active: currentTab == _NavTab.profil, activeColor: _orange, inactiveColor: inactive, onTap: () => onTap(_NavTab.profil)),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NavItem extends StatelessWidget {
+  const _NavItem({
+    required this.icon,
+    required this.label,
+    required this.active,
+    required this.activeColor,
+    required this.inactiveColor,
+    required this.onTap,
+    this.iconActive,
+  });
+  final IconData icon;
+  final IconData? iconActive;
+  final String label;
+  final bool active;
+  final Color activeColor;
+  final Color inactiveColor;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = active ? activeColor : inactiveColor;
+    return Expanded(
+      child: GestureDetector(
+        behavior: HitTestBehavior.opaque,
+        onTap: () { HapticFeedback.selectionClick(); onTap(); },
+        child: Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            AnimatedSwitcher(
+              duration: const Duration(milliseconds: 200),
+              child: Icon(active ? (iconActive ?? icon) : icon, key: ValueKey(active), color: color, size: 24),
+            ),
+            const SizedBox(height: 3),
+            AnimatedDefaultTextStyle(
+              duration: const Duration(milliseconds: 200),
+              style: TextStyle(color: color, fontSize: 10, fontWeight: active ? FontWeight.w700 : FontWeight.w400),
+              child: Text(label),
+            ),
+            const SizedBox(height: 2),
+            AnimatedContainer(
+              duration: const Duration(milliseconds: 200),
+              width: active ? 16 : 0, height: 3,
+              decoration: BoxDecoration(color: activeColor, borderRadius: BorderRadius.circular(2)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// QR Bottom Sheet
+// ─────────────────────────────────────────────────────────────────
+
+class _QrBottomSheet extends StatelessWidget {
+  const _QrBottomSheet({required this.isNight});
+  final bool isNight;
+
+  @override
+  Widget build(BuildContext context) {
+    final bg = isNight ? const Color(0xFF1A1A1A) : Colors.white;
+    final text = isNight ? Colors.white : const Color(0xFF0A0A0A);
+    final sub = isNight ? Colors.white54 : Colors.grey.shade600;
+    return Container(
+      decoration: BoxDecoration(color: bg, borderRadius: const BorderRadius.vertical(top: Radius.circular(28))),
+      padding: EdgeInsets.fromLTRB(24, 20, 24, MediaQuery.of(context).padding.bottom + 32),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: isNight ? Colors.white24 : Colors.black12, borderRadius: BorderRadius.circular(2)))),
+          const SizedBox(height: 20),
+          Container(
+            width: 72, height: 72,
+            decoration: const BoxDecoration(gradient: LinearGradient(colors: [Color(0xFFFF6B2B), Color(0xFFFF8C55)]), shape: BoxShape.circle),
+            child: const Icon(Icons.qr_code_scanner_rounded, color: Colors.white, size: 34),
+          ),
+          const SizedBox(height: 16),
+          Text('Scanner un arrêt', style: TextStyle(color: text, fontSize: 18, fontWeight: FontWeight.w800)),
+          const SizedBox(height: 8),
+          Text('Scanne le QR code d\'un arrêt pour voir les prochains passages et les lignes disponibles.',
+              textAlign: TextAlign.center, style: TextStyle(color: sub, fontSize: 13, height: 1.5)),
+          const SizedBox(height: 24),
+          GestureDetector(
+            onTap: () {
+              Navigator.pop(context);
+              ScaffoldMessenger.of(context).showSnackBar(const SnackBar(content: Text('Scanner QR — bientôt disponible')));
+            },
+            child: Container(
+              width: double.infinity,
+              padding: const EdgeInsets.symmetric(vertical: 16),
+              decoration: BoxDecoration(
+                gradient: const LinearGradient(colors: [Color(0xFFFF6B2B), Color(0xFFFF8C55)]),
+                borderRadius: BorderRadius.circular(14),
+                boxShadow: const [BoxShadow(color: Color.fromRGBO(255, 107, 43, 0.4), blurRadius: 16, offset: Offset(0, 4))],
+              ),
+              child: const Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.camera_alt_outlined, color: Colors.white, size: 20),
+                  SizedBox(width: 10),
+                  Text('Ouvrir le scanner', style: TextStyle(color: Colors.white, fontWeight: FontWeight.w700, fontSize: 15)),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+}
+
+// ─────────────────────────────────────────────────────────────────
+// Lignes Bottom Sheet
+// ─────────────────────────────────────────────────────────────────
+
+class _LignesBottomSheet extends StatefulWidget {
+  const _LignesBottomSheet({required this.lignes, required this.isNight});
+  final List<Ligne> lignes;
+  final bool isNight;
+  @override
+  State<_LignesBottomSheet> createState() => _LignesBottomSheetState();
+}
+
+class _LignesBottomSheetState extends State<_LignesBottomSheet> {
+  TransportType? _filtre;
+
+  Color _colorForType(TransportType? type) => switch (type) {
+    TransportType.sotra    => const Color(0xFF2196F3),
+    TransportType.gbaka    => const Color(0xFF9C27B0),
+    TransportType.woroWoro => const Color(0xFFFF6B2B),
+    _                      => const Color(0xFFFF6B2B),
+  };
+
+  static const _types = [
+    (null,                  'Toutes',    Color(0xFFFF6B2B)),
+    (TransportType.sotra,   'SOTRA',     Color(0xFF2196F3)),
+    (TransportType.gbaka,   'Gbaka',     Color(0xFF9C27B0)),
+    (TransportType.woroWoro,'Woro woro', Color(0xFFFF6B2B)),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    final bg   = widget.isNight ? const Color(0xFF1A1A1A) : Colors.white;
+    final text = widget.isNight ? Colors.white : const Color(0xFF0A0A0A);
+    final sub  = widget.isNight ? Colors.white54 : Colors.grey.shade600;
+    final card = widget.isNight ? const Color(0xFF252525) : const Color(0xFFF8F8F8);
+    final lignesFiltrees = _filtre == null
+        ? widget.lignes
+        : widget.lignes.where((l) => l.type == _filtre).toList();
+
+    return DraggableScrollableSheet(
+      initialChildSize: 0.6, minChildSize: 0.4, maxChildSize: 0.92,
+      snap: true, snapSizes: const [0.4, 0.6, 0.92],
+      builder: (context, scrollController) {
+        return Container(
+          decoration: BoxDecoration(color: bg, borderRadius: const BorderRadius.vertical(top: Radius.circular(28))),
+          child: Column(
+            children: [
+              Padding(
+                padding: const EdgeInsets.fromLTRB(20, 12, 20, 0),
+                child: Column(
+                  children: [
+                    Center(child: Container(width: 36, height: 4, decoration: BoxDecoration(color: widget.isNight ? Colors.white24 : Colors.black12, borderRadius: BorderRadius.circular(2)))),
+                    const SizedBox(height: 16),
+                    Row(
+                      children: [
+                        Text('Lignes disponibles', style: TextStyle(color: text, fontSize: 18, fontWeight: FontWeight.w800)),
+                        const Spacer(),
+                        Container(
+                          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+                          decoration: BoxDecoration(color: const Color(0xFFFF6B2B).withValues(alpha: 0.12), borderRadius: BorderRadius.circular(12)),
+                          child: Text('${lignesFiltrees.length}', style: const TextStyle(color: Color(0xFFFF6B2B), fontWeight: FontWeight.w700, fontSize: 13)),
+                        ),
+                      ],
+                    ),
+                    const SizedBox(height: 12),
+                    SizedBox(
+                      height: 32,
+                      child: ListView(
+                        scrollDirection: Axis.horizontal,
+                        children: _types.map((t) {
+                          final (type, label, color) = t;
+                          final active = _filtre == type;
+                          return GestureDetector(
+                            onTap: () => setState(() => _filtre = type),
+                            child: AnimatedContainer(
+                              duration: const Duration(milliseconds: 180),
+                              margin: const EdgeInsets.only(right: 8),
+                              padding: const EdgeInsets.symmetric(horizontal: 14),
+                              decoration: BoxDecoration(
+                                color: active ? color.withValues(alpha: 0.15) : card,
+                                borderRadius: BorderRadius.circular(16),
+                                border: Border.all(color: active ? color : Colors.transparent, width: 1.5),
+                              ),
+                              child: Center(child: Text(label, style: TextStyle(color: active ? color : sub, fontSize: 12, fontWeight: active ? FontWeight.w700 : FontWeight.w500))),
+                            ),
+                          );
+                        }).toList(),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                  ],
+                ),
+              ),
+              Expanded(
+                child: lignesFiltrees.isEmpty
+                    ? Center(child: Text('Aucune ligne', style: TextStyle(color: sub)))
+                    : ListView.builder(
+                        controller: scrollController,
+                        padding: EdgeInsets.fromLTRB(16, 0, 16, MediaQuery.of(context).padding.bottom + 16),
+                        itemCount: lignesFiltrees.length,
+                        itemBuilder: (context, i) {
+                          final l = lignesFiltrees[i];
+                          final color = _colorForType(l.type);
+                          return Container(
+                            margin: const EdgeInsets.only(bottom: 8),
+                            padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 12),
+                            decoration: BoxDecoration(color: card, borderRadius: BorderRadius.circular(12)),
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 36, height: 36,
+                                  decoration: BoxDecoration(color: color.withValues(alpha: 0.12), shape: BoxShape.circle),
+                                  child: Icon(
+                                    l.type == TransportType.sotra ? Icons.directions_bus
+                                        : l.type == TransportType.woroWoro ? Icons.local_taxi
+                                        : Icons.airport_shuttle,
+                                    color: color, size: 18,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment: CrossAxisAlignment.start,
+                                    children: [
+                                      Text(l.nom, style: TextStyle(color: text, fontSize: 13, fontWeight: FontWeight.w600), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                      const SizedBox(height: 2),
+                                      Text('${l.terminusDepart.nom} → ${l.terminusArrivee.nom}', style: TextStyle(color: sub, fontSize: 11), maxLines: 1, overflow: TextOverflow.ellipsis),
+                                    ],
+                                  ),
+                                ),
+                                Text('${l.prix} FCFA', style: TextStyle(color: color, fontSize: 12, fontWeight: FontWeight.w700)),
+                              ],
+                            ),
+                          );
+                        },
+                      ),
+              ),
+            ],
+          ),
+        );
+      },
+    );
   }
 }

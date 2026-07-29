@@ -1,5 +1,5 @@
 import 'package:flutter/foundation.dart';
-import 'package:google_maps_flutter/google_maps_flutter.dart';
+import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../models/gare.dart';
 import '../models/ligne.dart';
@@ -29,12 +29,12 @@ class ClusterService {
   static const int _maxArretsParLigne = 20;
   static const int _maxItemsCarte = 1200;
 
-  static Function(Set<Marker>)? _onMarkersUpdated;
+  static Function(Set<Symbol>)? _onMarkersUpdated;
   static CameraPosition? _cameraPosition;
   static List<ArretClusterItem> _items = const [];
 
   static void initialiser({
-    required Function(Set<Marker>) onMarkersUpdated,
+    required Function(Set<Symbol>) onMarkersUpdated,
     required List<Ligne> lignes,
     List<dynamic> arretsSupabase = const [],
   }) {
@@ -67,9 +67,6 @@ class ClusterService {
       '${parType.map((k, v) => MapEntry(k.name, v.length))}',
     );
 
-    // Répartition round-robin: une ligne de chaque type à tour de rôle,
-    // pour éviter qu'un type dense ne monopolise les items générés
-    // en cas de troncature ultérieure (zoom, rayon caméra, etc.)
     final typesPresents = parType.keys.toList();
     final lignesEquilibrees = <Ligne>[];
     int index = 0;
@@ -83,7 +80,7 @@ class ClusterService {
           if (lignesEquilibrees.length >= _maxLignesCarte) break;
         }
       }
-      if (!auMoinsUnAjout) break; // plus aucune ligne à ajouter
+      if (!auMoinsUnAjout) break;
       index++;
     }
 
@@ -180,18 +177,18 @@ class ClusterService {
                 (item.location.longitude - center.longitude).abs() <= rayon;
           }).toList();
 
-    final markers = <Marker>{};
+    final symbols = <Symbol>{};
 
     if (zoom >= 14) {
       for (final item in itemsFiltres.take(150)) {
-        markers.add(_marqueurIndividuel(item));
+        symbols.add(_marqueurIndividuel(item));
       }
     } else {
       final groupes = _construireGroupes(zoom, itemsFiltres.take(300).toList());
-      for (final g in groupes) markers.add(_marqueurGroupe(g));
+      for (final g in groupes) symbols.add(_marqueurGroupe(g));
     }
 
-    _onMarkersUpdated!.call(markers);
+    _onMarkersUpdated!.call(symbols);
   }
 
   static List<_ClusterGroup> _construireGroupes(
@@ -228,55 +225,51 @@ class ClusterService {
         (a.longitude - b.longitude).abs());
   }
 
-  static Marker _marqueurIndividuel(ArretClusterItem item) {
-    return Marker(
-      markerId: MarkerId(
-          '${item.nom}_${item.location.latitude.toStringAsFixed(4)}_${item.location.longitude.toStringAsFixed(4)}'),
-      position: item.location,
-      icon: BitmapDescriptor.defaultMarkerWithHue(_hue(item.type)),
-      infoWindow: InfoWindow(
-        title: '${_emoji(item.type)} ${item.nom}',
-        snippet:
-            '${item.ligneNom} · ${item.prix} FCFA${item.estTerminus ? ' · Terminus' : ' · Arrêt possible'}',
+  static Symbol _marqueurIndividuel(ArretClusterItem item) {
+    final emoji = _emoji(item.type);
+    return Symbol(
+      '${item.nom}_${item.location.latitude.toStringAsFixed(4)}_${item.location.longitude.toStringAsFixed(4)}',
+      SymbolOptions(
+        geometry: item.location,
+        textField: emoji,
+        textSize: 16,
+        textColor: _color(item.type),
+        textAnchor: 'center',
+        iconImage: 'none',
+        zIndex: 1,
       ),
     );
   }
 
-  static Marker _marqueurGroupe(_ClusterGroup groupe) {
+  static Symbol _marqueurGroupe(_ClusterGroup groupe) {
     final count = groupe.items.length;
-    final hue = count > 20
-        ? BitmapDescriptor.hueRed
-        : count > 5
-            ? BitmapDescriptor.hueOrange
-            : BitmapDescriptor.hueGreen;
 
-    return Marker(
-      markerId: MarkerId(
-        'cluster_${count}_'
-        '${groupe.position.latitude.toStringAsFixed(4)}_'
-        '${groupe.position.longitude.toStringAsFixed(4)}',
-      ),
-      position: groupe.position,
-      icon: BitmapDescriptor.defaultMarkerWithHue(hue),
-      infoWindow: InfoWindow(
-        title: count > 1 ? '$count arrêts' : groupe.items.first.nom,
-        snippet: count > 1
-            ? 'Zoomez pour voir le détail'
-            : '${groupe.items.first.ligneNom} · ${groupe.items.first.prix} FCFA',
+    return Symbol(
+      'cluster_${count}_'
+      '${groupe.position.latitude.toStringAsFixed(4)}_'
+      '${groupe.position.longitude.toStringAsFixed(4)}',
+      SymbolOptions(
+        geometry: groupe.position,
+        textField: '$count',
+        textSize: 14,
+        textColor: '#FFFFFF',
+        textAnchor: 'center',
+        iconImage: 'none',
+        zIndex: 1,
       ),
     );
   }
 
-  static double _hue(TransportType type) {
+  static String _color(TransportType type) {
     switch (type) {
       case TransportType.woroWoro:
-        return BitmapDescriptor.hueOrange;
+        return '#FF6B2B';
       case TransportType.gbaka:
-        return BitmapDescriptor.hueGreen;
+        return '#00C896';
       case TransportType.sotra:
-        return BitmapDescriptor.hueBlue;
+        return '#2196F3';
       case TransportType.yango:
-        return BitmapDescriptor.hueYellow;
+        return '#FFEB3B';
     }
   }
 

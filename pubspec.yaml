@@ -3,13 +3,13 @@ description: A Flutter app for comparing transport options and walking navigatio
 publish_to: none
 version: 0.1.0+1
 environment:
-  sdk: '>=3.0.0 <4.0.0'
+  sdk: '>=3.7.0 <4.0.0'
   flutter: '>=3.0.0'
 dependencies:
   flutter:
     sdk: flutter
   cupertino_icons: ^1.0.2
-  google_maps_flutter: ^2.5.3
+  maplibre_gl: ^0.26.2
   geolocator: ^11.0.0
   geocoding: ^3.0.0
   flutter_polyline_points: ^2.0.0

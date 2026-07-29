@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_theme.dart';
 import 'config/supabase_config.dart';
+import 'core/map_config.dart';
 import 'services/arret_service.dart';
 import 'screens/chauffeur/chauffeur_navigation.dart';
 import 'screens/assistant/assistant_screen.dart';
@@ -30,10 +31,14 @@ Future<void> main() async {
 
   debugPrint('✅ Supabase OK');
 
+  await MapConfig.init();
+
   // Chargement des arrêts (44 gares) + walking edges en ARRIÈRE-PLAN, une seule
   // fois. Non bloquant : l'UI démarre immédiatement et le routing enrichit les
   // correspondances dès que le cache est prêt (échec/lenteur sans impact).
-  unawaited(ArretService.instance.initialize());
+  ArretService.instance.initialize().catchError((e) {
+  debugPrint('⚠️ ArretService init erreur: $e');
+});
 
   runApp(const TransitCIApp());
 }
