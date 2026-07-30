@@ -353,50 +353,52 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Markers ─────────────────────────────────────────────────────
 
   void _refreshMarkers() {
-    if (!_styleLoaded || _annotationManager == null) return;
-    if (!mounted) return;
+  debugPrint('🔄 _refreshMarkers: styleLoaded=$_styleLoaded annotationManager=${_annotationManager != null}');
+  if (!_styleLoaded || _annotationManager == null) return;
+  if (!mounted) return;
 
-    final merged = <String, Symbol>{};
-    for (final e in _clusterSymbols.entries) merged[e.key] = e.value;
-    for (final e in _overlaySymbols.entries) merged[e.key] = e.value;
+  final merged = <String, Symbol>{};
+  for (final e in _clusterSymbols.entries) merged[e.key] = e.value;
+  for (final e in _overlaySymbols.entries) merged[e.key] = e.value;
+  debugPrint('🔄 merged=${merged.length} (cluster=${_clusterSymbols.length} overlay=${_overlaySymbols.length})');
 
-    final signature = _buildMarkerSignature(merged.values.toList());
-    if (signature == _markerSignature) return;
-    _markerSignature = signature;
+  _annotationManager?.clearMarkers();
 
-    _annotationManager?.clearMarkers();
-
-    for (final e in merged.entries) {
-      final opts = e.value.options;
-      final pos = opts.geometry;
-      if (pos == null) continue;
-
-      final hasText = opts.textField != null && opts.textField!.isNotEmpty;
-      final hasImage = opts.iconImage != null &&
-          opts.iconImage!.isNotEmpty &&
-          opts.iconImage != 'none';
-
-      if (hasText && !hasImage) {
-        _annotationManager?.addTextMarker(
-          id: e.key,
-          position: pos,
-          text: opts.textField!,
-          size: opts.textSize ?? 16.0,
-          color: opts.textColor ?? '#000000',
-          anchor: opts.textAnchor,
-        );
-      } else if (hasImage) {
-        _annotationManager?.addMarker(
-          id: e.key,
-          position: pos,
-          imageName: opts.iconImage!,
-          size: opts.iconSize ?? 1.0,
-          rotation: opts.iconRotate ?? 0.0,
-          anchor: opts.iconAnchor,
-        );
-      }
+  int textCount = 0, imageCount = 0, skipCount = 0;
+  for (final e in merged.entries) {
+    final opts = e.value.options;
+    final pos = opts.geometry;
+    if (pos == null) { skipCount++; continue; }
+    final hasText = opts.textField != null && opts.textField!.isNotEmpty;
+    final hasImage = opts.iconImage != null &&
+        opts.iconImage!.isNotEmpty &&
+        opts.iconImage != 'none';
+    if (hasText && !hasImage) {
+      textCount++;
+      _annotationManager?.addTextMarker(
+        id: e.key,
+        position: pos,
+        text: opts.textField!,
+        size: opts.textSize ?? 16.0,
+        color: opts.textColor ?? '#000000',
+        anchor: opts.textAnchor,
+      );
+    } else if (hasImage) {
+      imageCount++;
+      _annotationManager?.addMarker(
+        id: e.key,
+        position: pos,
+        imageName: opts.iconImage!,
+        size: opts.iconSize ?? 1.0,
+        rotation: opts.iconRotate ?? 0.0,
+        anchor: opts.iconAnchor,
+      );
+    } else {
+      skipCount++;
     }
   }
+  debugPrint('✅ markers ajoutés: text=$textCount image=$imageCount skip=$skipCount');
+}
 
   String _buildMarkerSignature(List<Symbol> symbols) {
     final parts = symbols.map((s) {
@@ -408,10 +410,15 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   void _onClusterMarkersUpdated(Set<Symbol> symbols) {
-    _clusterSymbols.clear();
-    for (final s in symbols) _clusterSymbols[s.id] = s;
-    _refreshMarkers();
+  debugPrint('🔔 _onClusterMarkersUpdated: ${symbols.length} symbols reçus');
+  for (final s in symbols.take(3)) {
+    debugPrint('  → id=${s.id} text=${s.options.textField} icon=${s.options.iconImage} pos=${s.options.geometry}');
   }
+  _clusterSymbols.clear();
+  for (final s in symbols) _clusterSymbols[s.id] = s;
+  debugPrint('🗺️ _clusterSymbols.length=${_clusterSymbols.length}');
+  _refreshMarkers();
+}
 
   Future<void> _updateUserMarker() async {
     if (!_styleLoaded || _annotationManager == null || _currentPosition == null) return;
