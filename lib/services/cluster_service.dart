@@ -235,7 +235,8 @@ class ClusterService {
         textSize: 16,
         textColor: _color(item.type),
         textAnchor: 'center',
-        iconImage: '', // ✅ fix: 'none' → '' (MapLibre ne reconnaît pas 'none')
+        textFont: ['Open Sans Bold'],
+        iconImage: '',
         zIndex: 1,
       ),
     );
@@ -254,7 +255,8 @@ class ClusterService {
         textSize: 14,
         textColor: '#FFFFFF',
         textAnchor: 'center',
-        iconImage: '', // ✅ fix: 'none' → '' (MapLibre ne reconnaît pas 'none')
+        textFont: ['Open Sans Bold'],
+        iconImage: '',
         zIndex: 1,
       ),
     );
@@ -276,13 +278,13 @@ class ClusterService {
   static String _emoji(TransportType type) {
     switch (type) {
       case TransportType.woroWoro:
-        return '🚕';
+        return 'W';
       case TransportType.gbaka:
-        return '🚐';
+        return 'G';
       case TransportType.sotra:
-        return '🚌';
+        return 'S';
       case TransportType.yango:
-        return '🚗';
+        return 'Y';
     }
   }
 }
