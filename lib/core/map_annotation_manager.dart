@@ -24,6 +24,48 @@ class MapAnnotationManager {
     await addImage(name, bytes!.buffer.asUint8List());
   }
 
+  Future<void> addNumberImage(String name, int number, Color bg) async {
+    const double size = 40;
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, size, size));
+
+    canvas.drawCircle(
+      const Offset(size / 2 + 1, size / 2 + 1),
+      size * 0.44,
+      Paint()..color = Colors.black.withValues(alpha: 0.25),
+    );
+    canvas.drawCircle(
+      const Offset(size / 2, size / 2),
+      size * 0.44,
+      Paint()..color = bg,
+    );
+    canvas.drawCircle(
+      const Offset(size / 2, size / 2),
+      size * 0.30,
+      Paint()..color = Colors.white.withValues(alpha: 0.25),
+    );
+
+    final builder = ui.ParagraphBuilder(
+      ui.ParagraphStyle(
+        textAlign: TextAlign.center,
+        fontSize: number >= 100 ? 11 : 14,
+      ),
+    )
+      ..pushStyle(ui.TextStyle(
+        color: Colors.white,
+        fontWeight: FontWeight.bold,
+      ))
+      ..addText('$number');
+
+    final para = builder.build()
+      ..layout(const ui.ParagraphConstraints(width: size));
+    canvas.drawParagraph(para, Offset(0, (size - para.height) / 2));
+
+    final image = await recorder.endRecording().toImage(size.toInt(), size.toInt());
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    await addImage(name, bytes!.buffer.asUint8List());
+  }
+
   Future<void> addPinImage(String name, Color color, {int size = 48}) async {
     final recorder = ui.PictureRecorder();
     final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble() * 1.4));

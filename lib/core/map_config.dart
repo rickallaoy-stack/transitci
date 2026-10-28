@@ -17,6 +17,18 @@ class MapConfig {
   static String get styleUrlDark =>
       'https://api.maptiler.com/maps/dataviz-dark/style.json?key=$_mapTilerKey';
 
+  static String get styleUrlHybrid =>
+      'https://api.maptiler.com/maps/hybrid/style.json?key=$_mapTilerKey';
+
+  static String get styleUrlSatellite =>
+      'https://api.maptiler.com/maps/satellite/style.json?key=$_mapTilerKey';
+
+  static String get styleUrlAuto {
+    final h = DateTime.now().hour;
+    if (h >= 6 && h < 18) return styleUrlHybrid;
+    return styleUrlDark;
+  }
+
   static const String defaultCenter = '5.3600,-4.0083';
   static const double defaultZoom = 13;
 
