@@ -10,6 +10,8 @@ class HomeMapControls extends StatelessWidget {
     required this.onToggleFollow,
     required this.selectingDepartureMode,
     required this.onToggleDepartureMode,
+    required this.is3DMode,
+    required this.onToggle3D,
     this.hasCustomDeparture = false,
     this.onResetDeparture,
   });
@@ -20,6 +22,8 @@ class HomeMapControls extends StatelessWidget {
   final VoidCallback onToggleFollow;
   final bool selectingDepartureMode;
   final VoidCallback onToggleDepartureMode;
+  final bool is3DMode;
+  final VoidCallback onToggle3D;
   final bool hasCustomDeparture;
   final VoidCallback? onResetDeparture;
 
@@ -69,6 +73,24 @@ class HomeMapControls extends StatelessWidget {
               Icons.my_location,
               color: followUser ? Colors.white : btnIcon,
               size: 24,
+            ),
+          ),
+        ),
+        const SizedBox(height: 12),
+        GestureDetector(
+          onTap: onToggle3D,
+          child: Container(
+            width: 46,
+            height: 46,
+            decoration: BoxDecoration(
+              color: is3DMode ? AppTheme.primary : btnBg,
+              borderRadius: BorderRadius.circular(14),
+              boxShadow: [shadow],
+            ),
+            child: Icon(
+              Icons.view_in_ar_rounded,
+              color: is3DMode ? Colors.white : btnIcon,
+              size: 22,
             ),
           ),
         ),

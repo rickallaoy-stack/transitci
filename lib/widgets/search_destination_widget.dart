@@ -9,11 +9,15 @@ import '../app_theme.dart';
 class SearchDestinationWidget extends StatefulWidget {
   final Function(String nom, double lat, double lon) onDestinationSelected;
   final bool isNight;
+  final ValueChanged<bool>? onSearchActive;
+  final FocusNode? focusNode;
 
   const SearchDestinationWidget({
     super.key,
     required this.onDestinationSelected,
     required this.isNight,
+    this.onSearchActive,
+    this.focusNode,
   });
 
   @override
@@ -23,8 +27,8 @@ class SearchDestinationWidget extends StatefulWidget {
 
 class _SearchDestinationWidgetState extends State<SearchDestinationWidget> {
   final TextEditingController _controller = TextEditingController();
-  final FocusNode _focusNode = FocusNode();
   final Uuid _uuid = const Uuid();
+  late final FocusNode _focusNode;
 
   String _sessionToken = '';
   List<PlacePrediction> _predictions = [];
@@ -33,6 +37,20 @@ class _SearchDestinationWidgetState extends State<SearchDestinationWidget> {
   bool _showResults = false;
   Timer? _searchDebounce;
   int _searchRequestId = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _sessionToken = _uuid.v4();
+    _focusNode = widget.focusNode ?? FocusNode();
+    _focusNode.addListener(() {
+      setState(() => _showResults = _focusNode.hasFocus);
+      widget.onSearchActive?.call(_focusNode.hasFocus);
+      if (_focusNode.hasFocus && _controller.text.isEmpty) {
+        _afficherSuggestions('');
+      }
+    });
+  }
 
   Color get _bgColor =>
       widget.isNight ? AppTheme.darkSurfaceBright : const Color(0xFFF5F5F5);
@@ -44,18 +62,6 @@ class _SearchDestinationWidgetState extends State<SearchDestinationWidget> {
       widget.isNight ? AppTheme.darkTextTertiary : Colors.grey.shade500;
   Color get _dividerColor =>
       widget.isNight ? AppTheme.darkStroke : Colors.grey.shade200;
-
-  @override
-  void initState() {
-    super.initState();
-    _sessionToken = _uuid.v4();
-    _focusNode.addListener(() {
-      setState(() => _showResults = _focusNode.hasFocus);
-      if (_focusNode.hasFocus && _controller.text.isEmpty) {
-        _afficherSuggestions('');
-      }
-    });
-  }
 
   void _afficherSuggestions(String input) {
     final query = input.toLowerCase();

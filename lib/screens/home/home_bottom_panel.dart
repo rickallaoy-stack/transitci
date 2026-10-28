@@ -4,7 +4,7 @@ import '../../widgets/search_destination_widget.dart';
 import '../../app_theme.dart';
 import '../../models/conditions_trafic.dart';
 
-class HomeBottomPanel extends StatelessWidget {
+class HomeBottomPanel extends StatefulWidget {
   const HomeBottomPanel({
     super.key,
     required this.isNight,
@@ -36,79 +36,135 @@ class HomeBottomPanel extends StatelessWidget {
   final ConditionsTrafic conditions;
   final ValueChanged<ConditionsTrafic> onConditionsChanged;
 
+  @override
+  State<HomeBottomPanel> createState() => HomeBottomPanelState();
+}
+
+class HomeBottomPanelState extends State<HomeBottomPanel> {
+  bool _isSearching = false;
+  final DraggableScrollableController _controller = DraggableScrollableController();
+  final FocusNode _searchFocusNode = FocusNode();
+
   Color get _textPrimary =>
-      isNight ? Colors.white : const Color(0xFF0A0A0A);
+      widget.isNight ? Colors.white : const Color(0xFF0A0A0A);
   Color get _textSecondary =>
-      isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF3A3A3A);
+      widget.isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF3A3A3A);
   Color get _textTertiary =>
-      isNight ? Colors.white.withValues(alpha: 0.6) : Colors.grey.shade600;
+      widget.isNight ? Colors.white.withValues(alpha: 0.6) : Colors.grey.shade600;
   Color get _iconColor =>
-      isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF555555);
+      widget.isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF555555);
+
+  void _onSearchActive(bool active) {
+    setState(() => _isSearching = active);
+    if (active) {
+      _controller.animateTo(
+        0.72,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    } else {
+      _controller.animateTo(
+        0.32,
+        duration: const Duration(milliseconds: 320),
+        curve: Curves.easeOutCubic,
+      );
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
+  void activateSearch() {
+    _onSearchActive(true);
+    _searchFocusNode.requestFocus();
+  }
 
   @override
   Widget build(BuildContext context) {
     final bottomPad = MediaQuery.of(context).padding.bottom;
 
-    return DraggableScrollableSheet(
-      initialChildSize: 0.32,
-      minChildSize: 0.12,
-      maxChildSize: 0.72,
-      snap: true,
-      snapSizes: const [0.12, 0.32, 0.72],
-      builder: (context, scrollController) {
-        return Container(
-          decoration: BoxDecoration(
-            color: isNight ? const Color(0xFF111111) : Colors.white,
-            borderRadius:
-                const BorderRadius.vertical(top: Radius.circular(28)),
-            boxShadow: const [
-              BoxShadow(
-                color: Colors.black26,
-                blurRadius: 30,
-                offset: Offset(0, -8),
-              ),
-            ],
-          ),
-          clipBehavior: Clip.antiAlias,
-          child: SingleChildScrollView(
-            controller: scrollController,
-            child: Padding(
-              padding: EdgeInsets.fromLTRB(20, 0, 20, bottomPad + 80),
-              child: Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Padding(
-                    padding: const EdgeInsets.symmetric(vertical: 12),
-                    child: Center(
-                      child: Container(
-                        width: 36,
-                        height: 4,
-                        decoration: BoxDecoration(
-                          color: isNight ? Colors.white24 : Colors.black12,
-                          borderRadius: BorderRadius.circular(2),
+    return PopScope(
+      canPop: !_isSearching,
+      onPopInvokedWithResult: (didPop, result) {
+        if (!didPop && _isSearching) {
+          _onSearchActive(false);
+          _searchFocusNode.unfocus();
+        }
+      },
+      child: DraggableScrollableSheet(
+        controller: _controller,
+        initialChildSize: 0.32,
+        minChildSize: 0.12,
+        maxChildSize: 0.72,
+        snap: true,
+        snapSizes: const [0.12, 0.32, 0.72],
+        builder: (context, scrollController) {
+          return Container(
+            decoration: BoxDecoration(
+              color: widget.isNight ? const Color(0xFF111111) : Colors.white,
+              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+              boxShadow: const [
+                BoxShadow(
+                  color: Colors.black26,
+                  blurRadius: 30,
+                  offset: Offset(0, -8),
+                ),
+              ],
+            ),
+            clipBehavior: Clip.antiAlias,
+            child: SingleChildScrollView(
+              controller: scrollController,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(20, 0, 20, bottomPad + 80),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 12),
+                      child: Center(
+                        child: Container(
+                          width: 36,
+                          height: 4,
+                          decoration: BoxDecoration(
+                            color: widget.isNight ? Colors.white24 : Colors.black12,
+                            borderRadius: BorderRadius.circular(2),
+                          ),
                         ),
                       ),
                     ),
-                  ),
-                  _buildMessageAccueil(),
-                  const SizedBox(height: 10),
-                  if (hasCustomDeparture && departureLabel != null)
-                    _buildDepartureIndicator(),
-                  _buildSearchBar(),
-                  const SizedBox(height: 10),
-                  _buildSimulationPanel(),
-                  const SizedBox(height: 10),
-                  _buildGoButton(),
-                  const SizedBox(height: 14),
-                  _buildLegendeDiscrete(),
-                  const SizedBox(height: 10),
-                  _buildMenuSecondaire(),
-                ],
+                    _buildMessageAccueil(),
+                    const SizedBox(height: 10),
+                    if (widget.hasCustomDeparture && widget.departureLabel != null)
+                      _buildDepartureIndicator(),
+                    _buildSearchBar(),
+                    const SizedBox(height: 10),
+                    AnimatedSwitcher(
+                      duration: const Duration(milliseconds: 220),
+                      child: _isSearching
+                          ? const SizedBox.shrink()
+                          : Column(
+                              key: const ValueKey('extra'),
+                              children: [
+                                _buildSimulationPanel(),
+                                const SizedBox(height: 10),
+                                _buildGoButton(),
+                                const SizedBox(height: 14),
+                                _buildLegendeDiscrete(),
+                                const SizedBox(height: 10),
+                                _buildMenuSecondaire(),
+                              ],
+                            ),
+                    ),
+                  ],
+                ),
               ),
             ),
-          ),
-        );
-      },
+          );
+        },
+      ),
     );
   }
 
@@ -127,14 +183,16 @@ class HomeBottomPanel extends StatelessWidget {
 
   Widget _buildSearchBar() {
     return SearchDestinationWidget(
-      isNight: isNight,
-      onDestinationSelected: onDestinationSelected,
+      isNight: widget.isNight,
+      onDestinationSelected: widget.onDestinationSelected,
+      onSearchActive: _onSearchActive,
+      focusNode: _searchFocusNode,
     );
   }
 
   Widget _buildDepartureIndicator() {
     return GestureDetector(
-      onTap: onResetDeparture,
+      onTap: widget.onResetDeparture,
       child: Container(
         margin: const EdgeInsets.only(bottom: 10),
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
@@ -146,18 +204,18 @@ class HomeBottomPanel extends StatelessWidget {
         child: Row(
           mainAxisSize: MainAxisSize.min,
           children: [
-            Icon(Icons.location_pin, size: 14, color: AppTheme.primary),
+            const Icon(Icons.location_pin, size: 14, color: AppTheme.primary),
             const SizedBox(width: 6),
             Text(
-              'Depuis : $departureLabel',
-              style: TextStyle(
+              'Depuis : ${widget.departureLabel}',
+              style: const TextStyle(
                 color: AppTheme.primary,
                 fontSize: 12,
                 fontWeight: FontWeight.w600,
               ),
             ),
             const SizedBox(width: 4),
-            Icon(Icons.close, size: 14, color: AppTheme.primary),
+            const Icon(Icons.close, size: 14, color: AppTheme.primary),
           ],
         ),
       ),
@@ -168,12 +226,12 @@ class HomeBottomPanel extends StatelessWidget {
     return Container(
       padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
-        color: isNight ? AppTheme.darkSurfaceBright : Colors.grey.shade50,
+        color: widget.isNight ? AppTheme.darkSurfaceBright : Colors.grey.shade50,
         borderRadius: BorderRadius.circular(14),
         border: Border.all(
-          color: conditions.actif
+          color: widget.conditions.actif
               ? AppTheme.primary.withValues(alpha: 0.5)
-              : (isNight ? AppTheme.darkStroke : Colors.grey.shade200),
+              : (widget.isNight ? AppTheme.darkStroke : Colors.grey.shade200),
         ),
       ),
       child: Column(
@@ -182,9 +240,9 @@ class HomeBottomPanel extends StatelessWidget {
           Row(
             children: [
               Icon(
-                conditions.actif ? Icons.warning_amber_rounded : Icons.tune,
+                widget.conditions.actif ? Icons.warning_amber_rounded : Icons.tune,
                 size: 14,
-                color: conditions.actif ? AppTheme.primary : _iconColor,
+                color: widget.conditions.actif ? AppTheme.primary : _iconColor,
               ),
               const SizedBox(width: 6),
               Text(
@@ -192,14 +250,14 @@ class HomeBottomPanel extends StatelessWidget {
                 style: TextStyle(
                   fontSize: 12,
                   fontWeight: FontWeight.w600,
-                  color: conditions.actif ? AppTheme.primary : _textSecondary,
+                  color: widget.conditions.actif ? AppTheme.primary : _textSecondary,
                 ),
               ),
               const Spacer(),
-              if (conditions.actif)
+              if (widget.conditions.actif)
                 GestureDetector(
                   onTap: () =>
-                      onConditionsChanged(const ConditionsTrafic()),
+                      widget.onConditionsChanged(const ConditionsTrafic()),
                   child: Text(
                     'Réinitialiser',
                     style: TextStyle(
@@ -218,9 +276,9 @@ class HomeBottomPanel extends StatelessWidget {
                 child: _buildToggleCarte(
                   emoji: '🌧️',
                   label: 'Pluie',
-                  active: conditions.pluie,
+                  active: widget.conditions.pluie,
                   onChanged: (v) =>
-                      onConditionsChanged(conditions.copyWith(pluie: v)),
+                      widget.onConditionsChanged(widget.conditions.copyWith(pluie: v)),
                 ),
               ),
               const SizedBox(width: 10),
@@ -228,9 +286,9 @@ class HomeBottomPanel extends StatelessWidget {
                 child: _buildToggleCarte(
                   emoji: '🚦',
                   label: 'Embouteillages',
-                  active: conditions.embouteillage,
-                  onChanged: (v) => onConditionsChanged(
-                      conditions.copyWith(embouteillage: v)),
+                  active: widget.conditions.embouteillage,
+                  onChanged: (v) => widget.onConditionsChanged(
+                      widget.conditions.copyWith(embouteillage: v)),
                 ),
               ),
             ],
@@ -254,12 +312,12 @@ class HomeBottomPanel extends StatelessWidget {
         decoration: BoxDecoration(
           color: active
               ? AppTheme.primary.withValues(alpha: 0.12)
-              : (isNight ? AppTheme.darkStroke : Colors.white),
+              : (widget.isNight ? AppTheme.darkStroke : Colors.white),
           borderRadius: BorderRadius.circular(10),
           border: Border.all(
             color: active
                 ? AppTheme.primary
-                : (isNight ? Colors.white24 : Colors.grey.shade300),
+                : (widget.isNight ? Colors.white24 : Colors.grey.shade300),
           ),
         ),
         child: Row(
@@ -274,7 +332,7 @@ class HomeBottomPanel extends StatelessWidget {
                 fontWeight: FontWeight.w600,
                 color: active
                     ? AppTheme.primary
-                    : (isNight ? Colors.white70 : Colors.grey.shade700),
+                    : (widget.isNight ? Colors.white70 : Colors.grey.shade700),
               ),
             ),
             const SizedBox(width: 8),
@@ -282,10 +340,11 @@ class HomeBottomPanel extends StatelessWidget {
               duration: const Duration(milliseconds: 180),
               child: Icon(
                 active ? Icons.check_circle : Icons.circle_outlined,
+                key: ValueKey(active),
                 size: 16,
                 color: active
                     ? AppTheme.primary
-                    : (isNight ? Colors.white38 : Colors.grey.shade400),
+                    : (widget.isNight ? Colors.white38 : Colors.grey.shade400),
               ),
             ),
           ],
@@ -296,7 +355,7 @@ class HomeBottomPanel extends StatelessWidget {
 
   Widget _buildGoButton() {
     return GestureDetector(
-      onTap: canSearch ? onGo : null,
+      onTap: widget.canSearch ? widget.onGo : null,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         width: double.infinity,
@@ -306,7 +365,7 @@ class HomeBottomPanel extends StatelessWidget {
             colors: [Color(0xFFFF6B2B), Color(0xFFFF8C55)],
           ),
           borderRadius: BorderRadius.circular(14),
-          boxShadow: canSearch
+          boxShadow: widget.canSearch
               ? const [
                   BoxShadow(
                     color: Color.fromRGBO(255, 107, 43, 0.4),
@@ -322,9 +381,9 @@ class HomeBottomPanel extends StatelessWidget {
             const Icon(Icons.bolt, color: Colors.white, size: 20),
             const SizedBox(width: 8),
             Text(
-              canSearch
+              widget.canSearch
                   ? 'Trouver le meilleur transport'
-                  : (hasCurrentPosition
+                  : (widget.hasCurrentPosition
                       ? 'Choisis ta destination'
                       : 'Localisation en cours...'),
               style: const TextStyle(
@@ -377,11 +436,11 @@ class HomeBottomPanel extends StatelessWidget {
       children: [
         Expanded(
           child: GestureDetector(
-            onTap: onReportProblem,
+            onTap: widget.onReportProblem,
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                color: isNight
+                color: widget.isNight
                     ? AppTheme.darkSurfaceBright
                     : Colors.grey.shade100,
                 borderRadius: BorderRadius.circular(10),
@@ -402,11 +461,11 @@ class HomeBottomPanel extends StatelessWidget {
         const SizedBox(width: 8),
         Expanded(
           child: GestureDetector(
-            onTap: onAddStop,
+            onTap: widget.onAddStop,
             child: Container(
               padding: const EdgeInsets.symmetric(vertical: 10),
               decoration: BoxDecoration(
-                color: isNight
+                color: widget.isNight
                     ? AppTheme.darkSurfaceBright
                     : Colors.grey.shade100,
                 borderRadius: BorderRadius.circular(10),

@@ -53,6 +53,9 @@ class _HomeScreenState extends State<HomeScreen>
   bool _styleLoaded = false;
   final Completer<void> _styleReadyCompleter = Completer<void>();
 
+  // ── Bottom panel ────────────────────────────────────────────────
+  final GlobalKey<HomeBottomPanelState> _bottomPanelKey = GlobalKey<HomeBottomPanelState>();
+
   // ── État général ────────────────────────────────────────────────
   Position? _currentPosition;
   double? _destLat;
@@ -62,11 +65,13 @@ class _HomeScreenState extends State<HomeScreen>
   bool _isSearching = false;
   bool _autoTheme = false;
   String? _errorMessage;
+  bool _mapReady = false;
 
   // ── Markers MapLibre ────────────────────────────────────────────
   final Map<String, Symbol> _clusterSymbols = {};
   final Map<String, Symbol> _overlaySymbols = {};
-  String _markerSignature = '';
+  final Map<String, ArretClusterItem> _symbolItemMap = {};
+  final Set<String> _registeredClusterImages = {};
 
   // ── Timers & streams ────────────────────────────────────────────
   Timer? _vehiculeTimer;
@@ -93,6 +98,7 @@ class _HomeScreenState extends State<HomeScreen>
   LatLng? _departurePosition;
   String? _departureLabel;
   bool _selectingDepartureMode = false;
+  bool _is3DMode = false;
 
   // ── Caméra par défaut ───────────────────────────────────────────
   static const CameraPosition _defaultPosition = CameraPosition(
@@ -114,8 +120,9 @@ class _HomeScreenState extends State<HomeScreen>
 
   LatLng get _originPosition {
     if (_departurePosition != null) return _departurePosition!;
-    if (_currentPosition != null)
-      return LatLng(_currentPosition!.latitude, _currentPosition!.longitude);
+    if (_currentPosition != null) {
+        return LatLng(_currentPosition!.latitude, _currentPosition!.longitude);
+      }
     return _origineParDefaut;
   }
 
@@ -129,6 +136,14 @@ class _HomeScreenState extends State<HomeScreen>
     _loadSettings();
     _chargerGtfsEnArrierePlan();
     GuideService().start();
+
+    Future.delayed(const Duration(seconds: 10), () {
+      if (mounted && _isLoading) {
+        debugPrint('⚠️ Timeout loading overlay');
+        _mapReady = true;
+        _tryHideLoading();
+      }
+    });
   }
 
   @override
@@ -167,40 +182,64 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Chargement style MapLibre ────────────────────────────────────
 
   Future<void> _onStyleLoaded() async {
-  // Attendre que les icônes soient prêtes si pas encore fait
-  if (_iconUserPosition == null || _iconUserPositionPulse == null) {
-    await _preloadIcons();
-  }
+    _registeredClusterImages.clear();
+    _clusterSymbols.clear();
+    _overlaySymbols.clear();
+    setState(() => _styleLoaded = false);
 
-  if (!mounted || _annotationManager == null) return;
+    if (_iconUserPosition == null || _iconUserPositionPulse == null) {
+      await _preloadIcons();
+    }
+    if (!mounted || _annotationManager == null) return;
 
-  try {
-    await _annotationManager!.addImage('_icon_user_position', _iconUserPosition!);
-    await _annotationManager!.addImage('_icon_user_position_pulse', _iconUserPositionPulse!);
-    await _annotationManager!.addColoredCircleImage('circle_orange', const Color(0xFFFF6B2B), 32);
-    await _annotationManager!.addColoredCircleImage('circle_green',  const Color(0xFF00C896), 32);
-    await _annotationManager!.addColoredCircleImage('circle_blue',   const Color(0xFF2196F3), 32);
-    await _annotationManager!.addColoredCircleImage('circle_red',    const Color(0xFFF44336), 32);
-    await _annotationManager!.addColoredCircleImage('circle_purple', const Color(0xFF9C27B0), 32);
-    await _annotationManager!.addColoredCircleImage('circle_yellow', const Color(0xFFFFEB3B), 32);
+    try {
+      await _annotationManager!.addImage('_icon_user_position', _iconUserPosition!);
+      await _annotationManager!.addImage('_icon_user_position_pulse', _iconUserPositionPulse!);
+      await _annotationManager!.addColoredCircleImage('circle_orange', const Color(0xFFFF6B2B), 32);
+      await _annotationManager!.addColoredCircleImage('circle_green',  const Color(0xFF4CAF50), 32);
+      await _annotationManager!.addColoredCircleImage('circle_blue',   const Color(0xFF2196F3), 32);
+      await _annotationManager!.addColoredCircleImage('circle_red',    const Color(0xFFF44336), 32);
+      await _annotationManager!.addColoredCircleImage('circle_purple', const Color(0xFF9C27B0), 32);
+      await _annotationManager!.addColoredCircleImage('circle_yellow', const Color(0xFFFFEB3B), 32);
 
-    if (!_styleReadyCompleter.isCompleted) _styleReadyCompleter.complete();
-    setState(() => _styleLoaded = true);
-    await _updateUserMarker();
-    ClusterService.onCameraIdle();
-    await _chargerArretsSignales();
-    await _chargerVehiculesLive();
-  } catch (e) {
-    debugPrint('⚠️ onStyleLoaded erreur: $e');
-    await Future.delayed(const Duration(milliseconds: 800));
-    if (mounted && !_styleReadyCompleter.isCompleted) {
-      _styleReadyCompleter.complete();
+      await _annotationManager!.addPinImage('pin_depart', const Color(0xFF00C896));
+      await _annotationManager!.addPinImage('pin_destination', const Color(0xFFFF6B2B));
+
+      if (!_styleReadyCompleter.isCompleted) _styleReadyCompleter.complete();
       setState(() => _styleLoaded = true);
+
+      if (_is3DMode) {
+        await _add3DBuildings();
+        final pos = await _mapController?.queryCameraPosition();
+        if (pos != null) {
+          _mapController?.animateCamera(CameraUpdate.newCameraPosition(
+            CameraPosition(
+              target: pos.target,
+              zoom: pos.zoom,
+              tilt: 50,
+              bearing: 20,
+            ),
+          ));
+        }
+      }
+
       await _updateUserMarker();
       ClusterService.onCameraIdle();
+      await _chargerArretsSignales();
+      await _chargerVehiculesLive();
+
+      _mapReady = true;
+      _tryHideLoading();
+    } catch (e) {
+      debugPrint('⚠️ onStyleLoaded erreur: $e');
     }
   }
-}
+
+  void _tryHideLoading() {
+    if (_mapReady && mounted) {
+      setState(() => _isLoading = false);
+    }
+  }
 
   // ── Chargement données ───────────────────────────────────────────
 
@@ -259,7 +298,6 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _loadPosition() async {
     await _fetchPosition();
     if (!mounted) return;
-    setState(() => _isLoading = false);
 
     await GtfsLoader.instance.initialize().timeout(
         const Duration(seconds: 20), onTimeout: () {});
@@ -312,7 +350,7 @@ class _HomeScreenState extends State<HomeScreen>
       if (!mounted) return;
       final etaitNull = _currentPosition == null;
       setState(() { _currentPosition = position; _errorMessage = null; });
-      _mapController?.animateCamera(CameraUpdate.newLatLngZoom(
+      _mapController?.moveCamera(CameraUpdate.newLatLngZoom(
           LatLng(position.latitude, position.longitude), 14));
       _updateUserMarker();
       _startPositionStream();
@@ -338,8 +376,10 @@ class _HomeScreenState extends State<HomeScreen>
     ).listen((pos) {
       if (!mounted) return;
       final now = DateTime.now();
-      if (_lastPositionUpdate != null &&
-          now.difference(_lastPositionUpdate!) < _positionThrottle) return;
+if (_lastPositionUpdate != null &&
+           now.difference(_lastPositionUpdate!) < _positionThrottle) {
+         return;
+       }
       _lastPositionUpdate = now;
       _currentPosition = pos;
       _updateUserMarker();
@@ -353,72 +393,61 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Markers ─────────────────────────────────────────────────────
 
   void _refreshMarkers() {
-  debugPrint('🔄 _refreshMarkers: styleLoaded=$_styleLoaded annotationManager=${_annotationManager != null}');
-  if (!_styleLoaded || _annotationManager == null) return;
-  if (!mounted) return;
+    if (!_styleLoaded || _annotationManager == null) return;
+    if (!mounted) return;
+  }
 
-  final merged = <String, Symbol>{};
-  for (final e in _clusterSymbols.entries) merged[e.key] = e.value;
-  for (final e in _overlaySymbols.entries) merged[e.key] = e.value;
-  debugPrint('🔄 merged=${merged.length} (cluster=${_clusterSymbols.length} overlay=${_overlaySymbols.length})');
+  Future<void> _onClusterMarkersUpdated(Set<Symbol> symbols) async {
+    if (!_styleLoaded || _annotationManager == null) return;
 
-  _annotationManager?.clearMarkers();
+    final nouveauxParId = <String, Symbol>{
+      for (final s in symbols) s.id: s
+    };
+    final ancienIds = _clusterSymbols.keys.toSet();
+    final nouveauIds = nouveauxParId.keys.toSet();
+    final aSupprimer = ancienIds.difference(nouveauIds);
+    final aAjouter = nouveauIds.difference(ancienIds);
 
-  int textCount = 0, imageCount = 0, skipCount = 0;
-  for (final e in merged.entries) {
-    final opts = e.value.options;
-    final pos = opts.geometry;
-    if (pos == null) { skipCount++; continue; }
-    final hasText = opts.textField != null && opts.textField!.isNotEmpty;
-    final hasImage = opts.iconImage != null &&
-        opts.iconImage!.isNotEmpty &&
-        opts.iconImage != 'none';
-    if (hasText && !hasImage) {
-      textCount++;
-      _annotationManager?.addTextMarker(
-        id: e.key,
-        position: pos,
-        text: opts.textField!,
-        size: opts.textSize ?? 16.0,
-        color: opts.textColor ?? '#000000',
-        anchor: opts.textAnchor,
-      );
-    } else if (hasImage) {
-      imageCount++;
-      _annotationManager?.addMarker(
-        id: e.key,
-        position: pos,
-        imageName: opts.iconImage!,
-        size: opts.iconSize ?? 1.0,
-        rotation: opts.iconRotate ?? 0.0,
-        anchor: opts.iconAnchor,
-      );
-    } else {
-      skipCount++;
+    for (final id in aSupprimer) {
+      final s = _clusterSymbols.remove(id);
+      if (s != null) {
+        await _annotationManager!.controller.removeSymbol(s);
+      }
+    }
+
+    for (final id in aAjouter) {
+      final opts = nouveauxParId[id]!.options;
+      final pos = opts.geometry;
+      if (pos == null) continue;
+
+      final iconImage = opts.iconImage ?? '';
+
+      if (iconImage.startsWith('cluster_')) {
+        final count = int.tryParse(iconImage.replaceFirst('cluster_', ''));
+        if (count != null && !_registeredClusterImages.contains(iconImage)) {
+          await _annotationManager!.addNumberImage(
+            iconImage,
+            count,
+            const Color(0xFFFF6B2B),
+          );
+          _registeredClusterImages.add(iconImage);
+        }
+      }
+
+      final sym = await _annotationManager!.controller.addSymbol(SymbolOptions(
+        geometry: pos,
+        iconImage: iconImage,
+        iconSize: opts.iconSize ?? 1.0,
+        zIndex: opts.zIndex ?? 1,
+      ));
+      _clusterSymbols[id] = sym;
+
+      final item = ClusterService.itemForSymbolId(id);
+      if (item != null) {
+        _symbolItemMap[sym.id] = item;
+      }
     }
   }
-  debugPrint('✅ markers ajoutés: text=$textCount image=$imageCount skip=$skipCount');
-}
-
-  String _buildMarkerSignature(List<Symbol> symbols) {
-    final parts = symbols.map((s) {
-      final p = s.options.geometry;
-      if (p == null) return '';
-      return '${s.id}:${p.latitude.toStringAsFixed(5)}:${p.longitude.toStringAsFixed(5)}';
-    }).toList()..sort();
-    return parts.join('|');
-  }
-
-  void _onClusterMarkersUpdated(Set<Symbol> symbols) {
-  debugPrint('🔔 _onClusterMarkersUpdated: ${symbols.length} symbols reçus');
-  for (final s in symbols.take(3)) {
-    debugPrint('  → id=${s.id} text=${s.options.textField} icon=${s.options.iconImage} pos=${s.options.geometry}');
-  }
-  _clusterSymbols.clear();
-  for (final s in symbols) _clusterSymbols[s.id] = s;
-  debugPrint('🗺️ _clusterSymbols.length=${_clusterSymbols.length}');
-  _refreshMarkers();
-}
 
   Future<void> _updateUserMarker() async {
     if (!_styleLoaded || _annotationManager == null || _currentPosition == null) return;
@@ -437,13 +466,12 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _addDepartureMarker(LatLng position) async {
     if (!_styleLoaded || _annotationManager == null) return;
     await _annotationManager?.removeMarker('departure_custom');
-    if (_annotationManager != null && _iconUserPosition != null) {
-      await _annotationManager?.addMarker(
-        id: 'departure_custom',
-        position: position,
-        imageName: '_icon_user_position',
-      );
-    }
+    await _annotationManager?.addMarker(
+      id: 'departure_custom',
+      position: position,
+      imageName: 'pin_depart',
+      anchor: 'bottom',
+    );
     _refreshMarkers();
   }
 
@@ -520,8 +548,8 @@ class _HomeScreenState extends State<HomeScreen>
       _departureLabel = null;
       _selectingDepartureMode = false;
     });
+    _annotationManager?.removeMarker('departure_custom');
     if (_currentPosition != null) _updateUserMarker();
-    _refreshMarkers();
   }
 
   void _toggleDepartureSelectionMode() {
@@ -608,11 +636,14 @@ class _HomeScreenState extends State<HomeScreen>
     if (tab == _NavTab.qr) { _onQrTap(); return; }
     if (tab == _NavTab.lignes) { _showLignesSheet(); return; }
     if (tab == _NavTab.profil) { _showProfil(); return; }
+    if (tab == _NavTab.itineraires) {
+      HapticFeedback.selectionClick();
+      _bottomPanelKey.currentState?.activateSearch();
+      setState(() => _currentTab = _NavTab.accueil);
+      return;
+    }
     HapticFeedback.selectionClick();
     setState(() => _currentTab = tab);
-    if (tab == _NavTab.itineraires) {
-      Navigator.pushNamed(context, '/passager/search');
-    }
   }
 
   void _onQrTap() {
@@ -661,17 +692,22 @@ class _HomeScreenState extends State<HomeScreen>
           Positioned.fill(
             child: HomeMapView(
               initialCameraPosition: _defaultPosition,
-              styleString: _isNight ? MapConfig.styleUrlDark : MapConfig.styleUrl,
+               styleString: _is3DMode
+                  ? MapConfig.styleUrlHybrid
+                  : MapConfig.styleUrlAuto,
               onMapCreated: (controller) {
                 _mapController = controller;
                 _annotationManager = MapAnnotationManager(controller);
+                _mapController!.onSymbolTapped.add(_onSymbolTapped);
+                _mapReady = true;
+                _tryHideLoading();
               },
               onStyleLoaded: _onStyleLoaded,
               onCameraMove: (position) {
                 _cameraDebounce?.cancel();
                 ClusterService.mettreAJourCamera(position);
               },
-              onCameraIdle: () {
+               onCameraIdle: () {
                 _cameraDebounce?.cancel();
                 _cameraDebounce = Timer(const Duration(milliseconds: 300), () {
                   ClusterService.onCameraIdle();
@@ -731,6 +767,8 @@ Positioned(
               selectingDepartureMode: _selectingDepartureMode,
               onToggleDepartureMode: _toggleDepartureSelectionMode,
               onResetDeparture: _hasCustomDeparture ? _clearDeparturePosition : null,
+              is3DMode: _is3DMode,
+              onToggle3D: _toggle3D,
             ),
           ),
 
@@ -758,6 +796,7 @@ Positioned(
 
           // ── Bottom panel DraggableScrollableSheet ──
           HomeBottomPanel(
+            key: _bottomPanelKey,
             isNight: _isNight,
             canSearch: _canSearch,
             hasCurrentPosition: _currentPosition != null,
@@ -840,6 +879,181 @@ Positioned(
       _mapController!.animateCamera(CameraUpdate.newLatLngZoom(
           LatLng(_currentPosition!.latitude, _currentPosition!.longitude), 16));
     }
+  }
+
+  void _toggle3D() async {
+    final wasActive = _is3DMode;
+    setState(() => _is3DMode = !_is3DMode);
+
+    if (!wasActive) {
+      // Passage en 3D : le style hybrid se charge → _onStyleLoaded s'en occupe
+    } else {
+      // Passage en 2D : reset la caméra, le nouveau style est clean
+      final pos = await _mapController?.queryCameraPosition();
+      if (pos != null) {
+        _mapController?.animateCamera(CameraUpdate.newCameraPosition(
+          CameraPosition(
+            target: pos.target,
+            zoom: pos.zoom,
+            tilt: 0,
+            bearing: 0,
+          ),
+        ));
+      }
+    }
+  }
+
+  Future<void> _add3DBuildings() async {
+    if (_mapController == null) return;
+    try {
+      await _mapController!.addFillExtrusionLayer(
+        'maptiler_planet',
+        '3d-buildings',
+        const FillExtrusionLayerProperties(
+          fillExtrusionColor: '#1a3a5c',
+          fillExtrusionHeight: [
+            'interpolate', ['linear'],
+            ['zoom'], 15, 0, 16, ['get', 'render_height'],
+          ],
+          fillExtrusionBase: ['get', 'render_min_height'],
+          fillExtrusionOpacity: 0.75,
+        ),
+        sourceLayer: 'building',
+      );
+    } catch (e) {
+      debugPrint('⚠️ 3D buildings error: $e');
+    }
+  }
+
+  // ── Symbol tap ─────────────────────────────────────────────────────
+
+  void _onSymbolTapped(Symbol symbol) {
+    if (_selectingDepartureMode) return;
+    final item = _symbolItemMap[symbol.id];
+    if (item == null) return;
+    HapticFeedback.lightImpact();
+    _showGareBottomSheet(item);
+  }
+
+  void _showGareBottomSheet(ArretClusterItem item) {
+    final color = switch (item.type) {
+      TransportType.woroWoro => const Color(0xFFFF6B2B),
+      TransportType.gbaka    => const Color(0xFF4CAF50),
+      TransportType.sotra    => const Color(0xFF2196F3),
+      TransportType.yango    => const Color(0xFFFFEB3B),
+    };
+    final icon = switch (item.type) {
+      TransportType.sotra    => Icons.directions_bus_rounded,
+      TransportType.woroWoro => Icons.local_taxi_rounded,
+      TransportType.gbaka    => Icons.airport_shuttle_rounded,
+      TransportType.yango    => Icons.car_rental_rounded,
+    };
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => Container(
+        decoration: BoxDecoration(
+          color: _isNight ? const Color(0xFF1A1A1A) : Colors.white,
+          borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
+        ),
+        padding: EdgeInsets.fromLTRB(
+          24, 16, 24,
+          MediaQuery.of(context).padding.bottom + 24,
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Center(child: Container(
+              width: 36, height: 4,
+              decoration: BoxDecoration(
+                color: _isNight ? Colors.white24 : Colors.black12,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            )),
+            const SizedBox(height: 20),
+            Row(children: [
+              Container(
+                width: 48, height: 48,
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  shape: BoxShape.circle,
+                ),
+                child: Icon(icon, color: color, size: 24),
+              ),
+              const SizedBox(width: 14),
+              Expanded(child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(item.nom,
+                    style: TextStyle(
+                      color: _isNight ? Colors.white : const Color(0xFF0A0A0A),
+                      fontSize: 16, fontWeight: FontWeight.w800,
+                    ),
+                  ),
+                  Text(item.ligneNom,
+                    style: TextStyle(
+                      color: color, fontSize: 12, fontWeight: FontWeight.w600,
+                    ),
+                  ),
+                ],
+              )),
+              Container(
+                padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                decoration: BoxDecoration(
+                  color: color.withValues(alpha: 0.12),
+                  borderRadius: BorderRadius.circular(20),
+                ),
+                child: Text('${item.prix} FCFA',
+                  style: TextStyle(
+                    color: color, fontWeight: FontWeight.w700, fontSize: 13,
+                  ),
+                ),
+              ),
+            ]),
+            const SizedBox(height: 20),
+            GestureDetector(
+              onTap: () {
+                Navigator.pop(context);
+                _onDestinationSubmitted(
+                  item.nom,
+                  item.location.latitude,
+                  item.location.longitude,
+                );
+              },
+              child: Container(
+                width: double.infinity,
+                padding: const EdgeInsets.symmetric(vertical: 15),
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    colors: [color, color.withValues(alpha: 0.7)],
+                  ),
+                  borderRadius: BorderRadius.circular(14),
+                  boxShadow: [BoxShadow(
+                    color: color.withValues(alpha: 0.35),
+                    blurRadius: 16, offset: const Offset(0, 6),
+                  )],
+                ),
+                child: const Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    Icon(Icons.navigation_rounded, color: Colors.white, size: 18),
+                    SizedBox(width: 8),
+                    Text('Aller ici',
+                      style: TextStyle(
+                        color: Colors.white,
+                        fontWeight: FontWeight.w700, fontSize: 15,
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   // ── Lifecycle ────────────────────────────────────────────────────

@@ -10,29 +10,22 @@ class HomeLoadingOverlay extends StatelessWidget {
   Widget build(BuildContext context) {
     return Container(
       color: const Color(0xFF0A0A0A),
-      child: Center(
+      child: const Center(
         child: Column(
           mainAxisSize: MainAxisSize.min,
           children: [
             SizedBox(
-              width: 220,
-              height: 220,
-              child: LottieBuilder.asset(
-                'assets/lottie/road_trip.json',
-                fit: BoxFit.contain,
-                repeat: true,
-                errorBuilder: (context, error, stack) {
-                  return const CircularProgressIndicator(
-                    color: Color(0xFFFF6B2B),
-                    strokeWidth: 2,
-                  );
-                },
+              width: 48,
+              height: 48,
+              child: CircularProgressIndicator(
+                color: Color(0xFFFF6B2B),
+                strokeWidth: 4,
               ),
             ),
-            const SizedBox(height: 16),
-            const ShimmerText(),
-            const SizedBox(height: 8),
-            const Text(
+            SizedBox(height: 24),
+            ShimmerText(),
+            SizedBox(height: 8),
+            Text(
               'Chargement de la carte...',
               style: TextStyle(
                 color: Colors.white38,
@@ -260,7 +253,7 @@ class HomeDepartureBanner extends StatelessWidget {
                   crossAxisAlignment: CrossAxisAlignment.start,
                   mainAxisSize: MainAxisSize.min,
                   children: [
-                    Text(
+                    const Text(
                       'Départ personnalisé',
                       style: TextStyle(
                         color: AppTheme.primary,
@@ -332,10 +325,10 @@ class HomeDepartureSelectionOverlay extends StatelessWidget {
           children: [
             const Icon(Icons.touch_app, color: Colors.white, size: 18),
             const SizedBox(width: 10),
-            Expanded(
+            const Expanded(
               child: Text(
                 'Appuie sur la carte pour définir le départ',
-                style: const TextStyle(
+                style: TextStyle(
                   color: Colors.white,
                   fontSize: 13,
                   fontWeight: FontWeight.w500,
