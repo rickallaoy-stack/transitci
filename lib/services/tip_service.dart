@@ -80,38 +80,54 @@ class TipService {
 
       // ── Ouverture app ──
       case TipEvent.appOpen:
-        if (pluie && bouchon && heurePointe) return [
+        if (pluie && bouchon && heurePointe) {
+          return [
           'Pluie + bouchons + heure de pointe : le cocktail parfait pour partir tôt. Laisse-moi t\'aider à trouver le meilleur trajet.',
           'Conditions difficiles ce matin. Pluie et trafic chargé — je te conseille le Bateau Bus si tu traverses la lagune.',
         ];
-        if (pluie && heurePointe) return [
+        }
+        if (pluie && heurePointe) {
+          return [
           'Il pleut et c\'est l\'heure de pointe. Les Woro-Woro vont se faire rares. Prévois de la marge.',
           'Pluie + heure chargée : les axes Adjamé et les ponts vont souffrir. Pars 20 min plus tôt si tu peux.',
         ];
-        if (bouchon && heurePointe) return [
+        }
+        if (bouchon && heurePointe) {
+          return [
           'Bouchons signalés + heure de pointe. Évite le boulevard VGE et les accès aux ponts si possible.',
           'Trafic chargé sur les grands axes. Le Warren Express ou le Bateau Bus peuvent te faire gagner du temps.',
         ];
-        if (pluie) return [
+        }
+        if (pluie) {
+          return [
           'Il pleut à Abidjan. Attention aux zones inondables comme Abobo et Yopougon. Prévois +15 min.',
           'Temps pluvieux. Les Woro-Woro deviennent rares sur certains axes. Anticipe un peu l\'attente.',
         ];
-        if (bouchon) return [
+        }
+        if (bouchon) {
+          return [
           'Bouchons signalés sur certains axes. Je tiens compte du trafic pour te proposer le meilleur itinéraire.',
           'Circulation dense en ce moment. On va trouver une alternative rapide ensemble.',
         ];
-        if (heurePointe && matin) return [
+        }
+        if (heurePointe && matin) {
+          return [
           'Bonjour ! C\'est l\'heure de pointe du matin. Les transports sont chargés — pars maintenant pour éviter le pire.',
           'Il est ${heure}h, les bus et Gbaka sont bondés. Utilise la recherche pour trouver le trajet le plus fluide.',
         ];
-        if (heurePointe && soir) return [
+        }
+        if (heurePointe && soir) {
+          return [
           'C\'est l\'heure de pointe du soir. Les axes Plateau–Adjamé et les ponts sont saturés. Bon courage !',
           'Il est ${heure}h, heure chargée. Le Bateau Bus peut te faire éviter les embouteillages si tu traverses la lagune.',
         ];
-        if (nuit) return [
+        }
+        if (nuit) {
+          return [
           'Bonsoir ! À cette heure, les Gbaka et Woro-Woro sont rares. Yango ou un taxi compteur sont tes meilleures options.',
           'Il est tard. Peu de transports collectifs disponibles après 21h. Pense à Yango pour rentrer sereinement.',
         ];
+        }
         return [
           'Bonjour ! Où vas-tu aujourd\'hui ? Saisis ta destination et je te trouve le meilleur itinéraire.',
           'Prêt à bouger ? Tape ta destination en bas et je calcule ton trajet en temps réel.',
@@ -120,12 +136,16 @@ class TipService {
 
       // ── Recherche activée ──
       case TipEvent.searchFocused:
-        if (heurePointe) return [
+        if (heurePointe) {
+          return [
           'Heure de pointe en cours. Tape ta destination, je vais optimiser ton trajet pour éviter les axes chargés.',
         ];
-        if (pluie) return [
+        }
+        if (pluie) {
+          return [
           'Tape ta destination. Par temps de pluie, je privilégie les trajets qui évitent les zones inondables.',
         ];
+        }
         return [
           'Tape le nom d\'un quartier, d\'une école, d\'un marché ou d\'un lieu connu.',
           'Dis-moi où tu vas. Je connais les arrêts, les lignes et les correspondances d\'Abidjan.',
@@ -134,13 +154,17 @@ class TipService {
 
       // ── Inactivité ──
       case TipEvent.searchInactive:
-        if (heurePointe) return [
+        if (heurePointe) {
+          return [
           'Tu hésites ? L\'heure de pointe est là — mieux vaut partir maintenant qu\'attendre.',
           'Les transports se remplissent vite à cette heure. Une destination en tête ?',
         ];
-        if (nuit) return [
+        }
+        if (nuit) {
+          return [
           'Il se fait tard. Si tu dois rentrer, Yango est disponible 24h/24.',
         ];
+        }
         return [
           'Tu veux aller quelque part ? Tape ta destination, je m\'occupe du reste.',
           'Pas encore de destination ? Je peux aussi répondre à tes questions sur les transports d\'Abidjan.',
@@ -149,18 +173,26 @@ class TipService {
 
       // ── Destination sélectionnée ──
       case TipEvent.destinationSet:
-        if (pluie && bouchon) return [
+        if (pluie && bouchon) {
+          return [
           'Destination $dest enregistrée. Conditions difficiles : pluie + trafic. Je cherche le trajet le plus fiable.',
         ];
-        if (pluie) return [
+        }
+        if (pluie) {
+          return [
           'Destination $dest. Il pleut — je privilégie les itinéraires couverts et les arrêts accessibles.',
         ];
-        if (bouchon) return [
+        }
+        if (bouchon) {
+          return [
           'Destination $dest. Bouchons en cours — je cherche une alternative aux grands axes.',
         ];
-        if (heurePointe) return [
+        }
+        if (heurePointe) {
+          return [
           'Direction $dest en heure de pointe. Je calcule le trajet le moins chargé pour toi.',
         ];
+        }
         return [
           'Direction $dest. Calcul en cours…',
           'Bien, $dest c\'est noté. Je cherche les meilleures options de transport.',
@@ -169,19 +201,27 @@ class TipService {
 
       // ── Résultats affichés ──
       case TipEvent.resultsShown:
-        if (pluie && bouchon) return [
+        if (pluie && bouchon) {
+          return [
           'Voilà tes options. Par pluie et bouchons, j\'ai favorisé les trajets les plus fiables même s\'ils sont un peu plus longs.',
         ];
-        if (pluie) return [
+        }
+        if (pluie) {
+          return [
           'Résultats calculés en tenant compte de la pluie. Les temps peuvent varier si des axes sont inondés.',
         ];
-        if (bouchon) return [
+        }
+        if (bouchon) {
+          return [
           'J\'ai évité les axes chargés dans mon calcul. Le trajet proposé contourne les bouchons signalés.',
         ];
-        if (heurePointe) return [
+        }
+        if (heurePointe) {
+          return [
           'Heure de pointe : les durées incluent une marge pour le trafic. Le premier résultat est souvent le plus fiable.',
           'En heure chargée, compare la durée ET le confort. Un trajet un peu plus long mais assis vaut souvent mieux.',
         ];
+        }
         return [
           'Voilà tes options. Compare la durée, le prix et le nombre de correspondances.',
           'Plusieurs itinéraires disponibles. Le premier est le plus rapide, les suivants sont les plus économiques.',
@@ -198,15 +238,21 @@ class TipService {
 
       // ── Navigation démarrée ──
       case TipEvent.navigationStart:
-        if (pluie) return [
+        if (pluie) {
+          return [
           'Navigation démarrée vers $dest. Attention aux trottoirs glissants et aux zones inondables sur le chemin.',
         ];
-        if (bouchon) return [
+        }
+        if (bouchon) {
+          return [
           'C\'est parti vers $dest. Bouchons signalés sur certains axes — suis bien les indications pour les éviter.',
         ];
-        if (nuit) return [
+        }
+        if (nuit) {
+          return [
           'Navigation de nuit vers $dest. Reste vigilant aux arrêts et dans les zones peu éclairées.',
         ];
+        }
         return [
           'C\'est parti ! Suis les instructions à l\'écran. Je te préviens avant chaque correspondance.',
           'Navigation démarrée vers $dest. Bon trajet !',

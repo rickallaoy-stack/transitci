@@ -73,7 +73,7 @@ Ton rôle :
       _model = GenerativeModel(
         model: _modelName,
         apiKey: key,
-        requestOptions: RequestOptions(apiVersion: _apiVersion),
+        requestOptions: const RequestOptions(apiVersion: _apiVersion),
         systemInstruction: Content.system(_systemPrompt),
       );
       _chat = _model!.startChat();

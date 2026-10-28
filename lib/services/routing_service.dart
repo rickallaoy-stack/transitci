@@ -187,13 +187,13 @@ class RoutingService {
             versLatitude: options.destLat, versLongitude: options.destLon,
             dureeMinutes: tempsMarche,
             prix: 0,
-            description: 'Marche directe vers ta destination (~${tempsMarche} min)',
+            description: 'Marche directe vers ta destination (~$tempsMarche min)',
           ),
         ],
         dureeTotal: tempsMarche,
         prixTotal: 0,
         score: _score(duree: tempsMarche, prix: 0, correspondances: 0, marcheMinutes: tempsMarche),
-        resume: '🚶 Marche directe (~${tempsMarche} min)',
+        resume: '🚶 Marche directe (~$tempsMarche min)',
       ));
     }
 
@@ -335,7 +335,7 @@ class RoutingService {
         versLongitude: arretDepart.longitude,
         dureeMinutes: tempsAPied1,
         prix: 0,
-        description: 'Marche vers ${arretDepart.nom} (~${tempsAPied1} min)',
+        description: 'Marche vers ${arretDepart.nom} (~$tempsAPied1 min)',
         conseil: 'Dirige-toi vers ${arretDepart.nom} à pied.',
       ),
       Segment(
@@ -360,7 +360,7 @@ class RoutingService {
         versLatitude: destLat, versLongitude: destLon,
         dureeMinutes: tempsAPied2,
         prix: 0,
-        description: 'Marche vers ta destination (~${tempsAPied2} min)',
+        description: 'Marche vers ta destination (~$tempsAPied2 min)',
       ),
     ];
 
@@ -441,7 +441,7 @@ class RoutingService {
         versLongitude: arretDepart.longitude,
         dureeMinutes: tempsAPied1,
         prix: 0,
-        description: 'Marche vers ${arretDepart.nom} (~${tempsAPied1} min)',
+        description: 'Marche vers ${arretDepart.nom} (~$tempsAPied1 min)',
         conseil: 'Dirige-toi vers ${arretDepart.nom} à pied.',
       ),
       Segment(
@@ -481,7 +481,7 @@ class RoutingService {
         versLatitude: destLat, versLongitude: destLon,
         dureeMinutes: tempsAPied2,
         prix: 0,
-        description: 'Marche vers ta destination (~${tempsAPied2} min)',
+        description: 'Marche vers ta destination (~$tempsAPied2 min)',
       ),
     ];
 
@@ -554,7 +554,7 @@ class RoutingService {
         versLatitude: arretDepart.latitude,
         versLongitude: arretDepart.longitude,
         dureeMinutes: t0, prix: 0,
-        description: 'Marche vers ${arretDepart.nom} (~${t0} min)',
+        description: 'Marche vers ${arretDepart.nom} (~$t0 min)',
         conseil: 'Dirige-toi vers ${arretDepart.nom} à pied.',
       ),
       Segment(
@@ -601,7 +601,7 @@ class RoutingService {
         versLatitude: destLat, versLongitude: destLon,
         dureeMinutes: t4,
         prix: 0,
-        description: 'Marche vers ta destination (~${t4} min)',
+        description: 'Marche vers ta destination (~$t4 min)',
       ),
     ];
 
@@ -686,7 +686,7 @@ class RoutingService {
         versLongitude: arretMontee.arret.longitude,
         dureeMinutes: t0,
         prix: 0,
-        description: 'Marche vers l\'arrêt ${woroWoro.nom} (~${t0} min)',
+        description: 'Marche vers l\'arrêt ${woroWoro.nom} (~$t0 min)',
         conseil: 'Prends un ${_labelType(woroWoro.type)} devant toi.',
       ),
       Segment(
@@ -712,7 +712,7 @@ class RoutingService {
         versLongitude: arretCibleProche.longitude,
         dureeMinutes: t2,
         prix: 0,
-        description: 'Marche vers ${arretCibleProche.nom} (~${t2} min)',
+        description: 'Marche vers ${arretCibleProche.nom} (~$t2 min)',
       ),
       Segment(
         type: TypeSegment.transport,
@@ -737,7 +737,7 @@ class RoutingService {
         versLongitude: destLon,
         dureeMinutes: t4,
         prix: 0,
-        description: 'Marche vers ta destination (~${t4} min)',
+        description: 'Marche vers ta destination (~$t4 min)',
       ),
     ];
 
@@ -763,7 +763,7 @@ class RoutingService {
   }) {
     final label = _labelType(ligne.type);
     final total = tempsAPied1 + tempsTransport + tempsAPied2;
-    return '$label vers ${arretArrivee.nom} (~${total} min)';
+    return '$label vers ${arretArrivee.nom} (~$total min)';
   }
 
   static String _construireResumeCorrespondance1({
@@ -776,7 +776,7 @@ class RoutingService {
     final l1 = _labelType(ligne1.type);
     final l2 = _labelType(ligne2.type);
     final total = tempsAPied1 + 10 + tempsAPied2;
-    return '$l1 + $l2 vers ${arretArrivee.nom} (~${total} min)';
+    return '$l1 + $l2 vers ${arretArrivee.nom} (~$total min)';
   }
 
   static String _construireResumeCorrespondance2({
@@ -807,7 +807,7 @@ class RoutingService {
   static String _conseilParType(TransportType type, String arret) {
     switch (type) {
       case TransportType.woroWoro:
-        return 'Dis "${arret}" au chauffeur pour descendre.';
+        return 'Dis "$arret" au chauffeur pour descendre.';
       case TransportType.gbaka:
         return 'Crie "$arret" au chauffeur ou au receveur.';
       case TransportType.sotra:

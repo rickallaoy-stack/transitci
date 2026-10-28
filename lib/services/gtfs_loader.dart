@@ -102,7 +102,7 @@ class GtfsLoader {
 
     debugPrint(
       '📊 GtfsLoader: ${lignes.length} lignes construites '
-      '(${ignoreesCourtes} directions ignorées car < 2 arrêts)',
+      '($ignoreesCourtes directions ignorées car < 2 arrêts)',
     );
 
     return lignes;

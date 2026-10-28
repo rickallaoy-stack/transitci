@@ -97,7 +97,7 @@ class GuideService {
         yield msg;
       }
     } on TimeoutException {
-      final msg = GuideMessage(text: 'Délai dépassé. Réessaie dans un instant.', showActionButton: false);
+      const msg = GuideMessage(text: 'Délai dépassé. Réessaie dans un instant.', showActionButton: false);
       _controller?.add(msg);
       yield msg;
     } catch (e) {
@@ -168,11 +168,11 @@ class GuideService {
     return '''
 Tu es TransitBot, assistant de mobilité spécialisé sur $desc.
 Réponds en français, de façon claire et concise (3 à 5 phrases max).
-Adopte un ton naturel et bienveillant, comme un habitant d\'Abidjan qui connaît bien les transports.
+Adopte un ton naturel et bienveillant, comme un habitant d'Abidjan qui connaît bien les transports.
 Donne des informations pratiques : tarifs approximatifs, conseils, avantages, inconvénients, sécurité si pertinent.
 $contextBlock
 
-Question de l\'utilisateur : $question
+Question de l'utilisateur : $question
 ''';
   }
 
