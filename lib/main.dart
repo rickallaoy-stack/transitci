@@ -1,7 +1,6 @@
 import 'dart:async';
 
 import 'package:flutter/material.dart';
-import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_theme.dart';
@@ -14,7 +13,6 @@ import 'screens/chauffeur/login_screen.dart';
 import 'screens/chauffeur/register_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/passager/map_screen.dart';
-import 'screens/passager/search_screen.dart';
 import 'screens/demo_screen.dart';
 
 Future<void> main() async {
@@ -57,7 +55,6 @@ class TransitCIApp extends StatelessWidget {
       routes: {
         '/': (context) => const HomeScreen(),
         '/passager/map': (context) => const MapScreen(),
-        '/passager/search': (context) => const SearchScreen(),
         '/chauffeur/login': (context) => const LoginScreen(),
         '/chauffeur/register': (context) => const RegisterScreen(),
         '/chauffeur/home': (context) => const ChauffeurNavigation(),
@@ -102,7 +99,7 @@ class _PlaceholderScreen extends StatelessWidget {
           child: Column(
             mainAxisAlignment: MainAxisAlignment.center,
             children: [
-              Icon(
+              const Icon(
                 Icons.traffic_outlined,
                 size: 56,
                 color: AppTheme.primary,
