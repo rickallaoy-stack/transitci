@@ -6,21 +6,21 @@ import 'package:transit_ci/services/cluster_service.dart';
 void main() {
   group('ClusterService', () {
     test('construit des items de cluster à partir des lignes', () {
-      final ligne = Ligne(
+      const ligne = Ligne(
         id: 'L1',
         nom: 'Ligne A',
         type: TransportType.sotra,
-        terminusDepart: const Arret(
+        terminusDepart: Arret(
           nom: 'Terminal Nord',
           latitude: 5.35,
           longitude: -4.01,
         ),
-        terminusArrivee: const Arret(
+        terminusArrivee: Arret(
           nom: 'Terminal Sud',
           latitude: 5.36,
           longitude: -4.02,
         ),
-        arretsPossibles: const [
+        arretsPossibles: [
           Arret(nom: 'Arrêt 1', latitude: 5.351, longitude: -4.011),
         ],
         prix: 200,

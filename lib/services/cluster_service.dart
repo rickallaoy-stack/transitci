@@ -32,6 +32,7 @@ class ClusterService {
   static Function(Set<Symbol>)? _onMarkersUpdated;
   static CameraPosition? _cameraPosition;
   static List<ArretClusterItem> _items = const [];
+  static final Map<String, ArretClusterItem> _symbolIdToItem = {};
 
   static void initialiser({
     required Function(Set<Symbol>) onMarkersUpdated,
@@ -40,7 +41,12 @@ class ClusterService {
   }) {
     _onMarkersUpdated = onMarkersUpdated;
     _items = construireItems(lignes: lignes, arretsSupabase: arretsSupabase);
+    _symbolIdToItem.clear();
     _mettreAJourMarqueurs();
+  }
+
+  static ArretClusterItem? itemForSymbolId(String id) {
+    return _symbolIdToItem[id];
   }
 
   static void mettreAJourCamera(CameraPosition position) {
@@ -185,7 +191,9 @@ class ClusterService {
       }
     } else {
       final groupes = _construireGroupes(zoom, itemsFiltres.take(300).toList());
-      for (final g in groupes) symbols.add(_marqueurGroupe(g));
+      for (final g in groupes) {
+        symbols.add(_marqueurGroupe(g));
+      }
     }
 
     _onMarkersUpdated!.call(symbols);
@@ -226,16 +234,21 @@ class ClusterService {
   }
 
   static Symbol _marqueurIndividuel(ArretClusterItem item) {
-    final emoji = _emoji(item.type);
+    final imageName = switch (item.type) {
+      TransportType.woroWoro => 'circle_orange',
+      TransportType.gbaka    => 'circle_green',
+      TransportType.sotra    => 'circle_blue',
+      TransportType.yango    => 'circle_yellow',
+    };
+    final symbolId =
+        '${item.nom}_${item.location.latitude.toStringAsFixed(4)}_${item.location.longitude.toStringAsFixed(4)}';
+    _symbolIdToItem[symbolId] = item;
     return Symbol(
-      '${item.nom}_${item.location.latitude.toStringAsFixed(4)}_${item.location.longitude.toStringAsFixed(4)}',
+      symbolId,
       SymbolOptions(
         geometry: item.location,
-        textField: emoji,
-        textSize: 16,
-        textColor: _color(item.type),
-        textAnchor: 'center',
-        iconImage: '',
+        iconImage: imageName,
+        iconSize: 0.75,
         zIndex: 1,
       ),
     );
@@ -250,41 +263,13 @@ class ClusterService {
       '${groupe.position.longitude.toStringAsFixed(4)}',
       SymbolOptions(
         geometry: groupe.position,
-        textField: '$count',
-        textSize: 14,
-        textColor: '#FFFFFF',
-        textAnchor: 'center',
-        iconImage: '',
-        zIndex: 1,
+        iconImage: 'cluster_$count',
+        iconSize: 1.0,
+        zIndex: 2,
       ),
     );
   }
 
-  static String _color(TransportType type) {
-    switch (type) {
-      case TransportType.woroWoro:
-        return '#FF6B2B';
-      case TransportType.gbaka:
-        return '#00C896';
-      case TransportType.sotra:
-        return '#2196F3';
-      case TransportType.yango:
-        return '#FFEB3B';
-    }
-  }
-
-  static String _emoji(TransportType type) {
-    switch (type) {
-      case TransportType.woroWoro:
-        return 'W';
-      case TransportType.gbaka:
-        return 'G';
-      case TransportType.sotra:
-        return 'S';
-      case TransportType.yango:
-        return 'Y';
-    }
-  }
 }
 
 class _ClusterGroup {
