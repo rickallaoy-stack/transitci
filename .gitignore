@@ -4,6 +4,7 @@
 .pub-cache/
 .pub/
 build/
+**/.kotlin/
 
 # IntelliJ related
 *.iml

@@ -27,7 +27,7 @@ Ne jamais intégrer une clé Supabase `service_role` ou une clé secrète dans l
 
 ## Rotation après exposition
 
-Révoquer puis remplacer les anciennes clés fournisseur concernées : `GEMINI_API_KEY` et `OPENWEATHER_API_KEY`. Examiner les journaux d'usage et les plafonds de facturation du fournisseur. Si la clé `MAPTILER_API_KEY` a été publiée sans restriction, la restreindre ou la remplacer. La clé `SUPABASE_PUBLISHABLE_KEY` est destinée au client et sa présence seule ne remplace pas la mise en place de RLS.
+Révoquer puis remplacer les anciennes clés fournisseur concernées : `GEMINI_API_KEY`, `OPENWEATHER_API_KEY` et `GOOGLE_MAPS_API_KEY`. Examiner les journaux d'usage et les plafonds de facturation du fournisseur. Si la clé `MAPTILER_API_KEY` a été publiée sans restriction, la restreindre ou la remplacer. La clé `SUPABASE_PUBLISHABLE_KEY` est destinée au client et sa présence seule ne remplace pas la mise en place de RLS.
 
 ## Signature Android
 
