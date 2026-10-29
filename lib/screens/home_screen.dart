@@ -66,6 +66,7 @@ class _HomeScreenState extends State<HomeScreen>
   bool _autoTheme = false;
   String? _errorMessage;
   bool _mapReady = false;
+  Timer? _loadingTimeout;
 
   // ── Markers MapLibre ────────────────────────────────────────────
   final Map<String, Symbol> _clusterSymbols = {};
@@ -137,7 +138,7 @@ class _HomeScreenState extends State<HomeScreen>
     _chargerGtfsEnArrierePlan();
     GuideService().start();
 
-    Future.delayed(const Duration(seconds: 10), () {
+    _loadingTimeout = Timer(const Duration(seconds: 10), () {
       if (mounted && _isLoading) {
         debugPrint('⚠️ Timeout loading overlay');
         _mapReady = true;
@@ -1071,6 +1072,7 @@ Positioned(
     WidgetsBinding.instance.removeObserver(this);
     _cameraDebounce?.cancel();
     _vehiculeTimer?.cancel();
+    _loadingTimeout?.cancel();
     _positionStreamSub?.cancel();
     _mapController?.dispose();
     super.dispose();

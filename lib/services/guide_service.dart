@@ -2,6 +2,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import '../data/transitbot_phrases.dart';
 import '../services/gemini_service.dart';
+import '../services/assistant_settings_service.dart';
 
 enum GuideStep {
   idle,
@@ -75,7 +76,6 @@ class GuideService {
   }
 
   Stream<GuideMessage> askQuestionStream(String question, {String? context}) async* {
-    final prompt = _buildQuestionPrompt(question, context);
     if (!GeminiService.isReady) {
       final msg = GuideMessage(text: _staticAnswerForQuestion(question), showActionButton: false);
       _controller?.add(msg);
@@ -84,8 +84,10 @@ class GuideService {
     }
 
     try {
+      final settings = await AssistantSettingsService.load();
+      final prompt = _buildQuestionPrompt(question, context, settings);
       final stream = GeminiService.sendMessage(prompt);
-      final combined = stream.timeout(const Duration(seconds: 10), onTimeout: (sink) {
+      final combined = stream.timeout(const Duration(seconds: 45), onTimeout: (sink) {
         sink.addError(TimeoutException('Gemini timeout'));
         sink.close();
       });
@@ -134,7 +136,11 @@ class GuideService {
     'bateau_bus': 'le Bateau Bus à Abidjan (liaison lagunaire : gares, tarifs, horaires, zones desservies, avantages pour éviter les embouteillages)',
   };
 
-  String _buildQuestionPrompt(String question, String? context) {
+  String _buildQuestionPrompt(
+    String question,
+    String? context,
+    AssistantSettings settings,
+  ) {
     final q = question.toLowerCase();
     String? type;
     if (q.contains('sotra') || q.contains('bus')) {
@@ -164,10 +170,15 @@ class GuideService {
     final contextBlock = safeContext != null && safeContext.isNotEmpty
         ? "\nContexte actuel : $safeContext."
         : "";
+    final responseInstruction = switch (settings.responseStyle) {
+      'Detaillee' => 'Réponds de façon détaillée, en 6 à 9 phrases si nécessaire.',
+      'Simple' => 'Utilise des mots simples et des phrases courtes, en 2 à 4 phrases.',
+      _ => 'Réponds de façon concise, en 3 à 5 phrases maximum.',
+    };
 
     return '''
 Tu es TransitBot, assistant de mobilité spécialisé sur $desc.
-Réponds en français, de façon claire et concise (3 à 5 phrases max).
+Réponds en français, de façon claire et naturelle. $responseInstruction
 Adopte un ton naturel et bienveillant, comme un habitant d'Abidjan qui connaît bien les transports.
 Donne des informations pratiques : tarifs approximatifs, conseils, avantages, inconvénients, sécurité si pertinent.
 $contextBlock

@@ -2,6 +2,7 @@ import 'package:flutter/foundation.dart';
 import 'package:google_generative_ai/google_generative_ai.dart';
 
 import '../config/gemini_config.dart';
+import 'assistant_settings_service.dart';
 
 class GeminiService {
   // Le modèle 'gemini-2.5-flash' est fermé aux nouveaux projets Google
@@ -11,8 +12,6 @@ class GeminiService {
   // génération par défaut. Repli possible : 'gemini-3-flash-preview'
   // (confirmé disponible, modèle gratuit recommandé pour les nouveaux
   // projets).
-  static const String _modelName = 'gemini-flash-latest';
-
   // Version d'API (doit correspondre à l'URL testée manuellement : v1beta).
   static const String _apiVersion = 'v1beta';
 
@@ -33,7 +32,7 @@ Contexte transport local :
 Ton rôle :
 - Aider l'utilisateur à planifier un trajet, choisir un mode, estimer un temps
   et un coût, et donner des conseils pratiques (où descendre, comment payer).
-- Répondre en français, de façon concise, chaleureuse et claire.
+- Répondre en français, de façon chaleureuse et claire, selon le style choisi dans les paramètres.
 - Si on te donne un point de départ et une destination, propose une ou deux
   options réalistes avec mode(s), correspondances, durée et prix estimés.
 - Si une info est inconnue (horaires exacts, travaux), dis-le plutôt que
@@ -48,8 +47,8 @@ Ton rôle :
 
   /// Masque la clé pour le debug (ne jamais afficher la clé en clair).
   static String _maskKey(String k) {
-    if (k.length <= 10) return '${k.substring(0, k.length.clamp(0, k.length))} (court)';
-    return '${k.substring(0, 6)}…${k.substring(k.length - 4)} (${k.length} car.)';
+    if (k.length <= 10) return '*** (masquee)';
+    return '${k.substring(0, 3)}…${k.substring(k.length - 3)} (${k.length} car.)';
   }
 
   /// (Re)charge la clé et (re)crée la session de chat.
@@ -62,19 +61,31 @@ Ton rôle :
       return false;
     }
     try {
+      final settings = await AssistantSettingsService.load();
+      final modelName = settings.model.trim().isEmpty
+          ? 'gemini-flash-latest'
+          : settings.model.trim();
+      final transportPreference = settings.preferredTransport == 'Aucun'
+          ? 'Aucun mode prefere (choisis selon le besoin)'
+          : settings.preferredTransport;
       debugPrint(
-        '🔍 Gemini: model=$_modelName | apiVersion=$_apiVersion | '
+        '🔍 Gemini: model=$modelName | apiVersion=$_apiVersion | '
         'key=${_maskKey(key)}',
       );
-      debugPrint(
-        '🔍 Gemini URL: https://generativelanguage.googleapis.com/$_apiVersion/'
-        'models/$_modelName:generateContent?key=${key.substring(0, key.length.clamp(0, 4))}...',
-      );
       _model = GenerativeModel(
-        model: _modelName,
+        model: modelName,
         apiKey: key,
         requestOptions: const RequestOptions(apiVersion: _apiVersion),
-        systemInstruction: Content.system(_systemPrompt),
+        generationConfig: GenerationConfig(
+          temperature: settings.temperature.clamp(0, 2).toDouble(),
+          maxOutputTokens: settings.maxOutputTokens,
+        ),
+        systemInstruction: Content.system(
+          '$_systemPrompt\n'
+          'Transport prefere par l\'utilisateur : $transportPreference. '
+          'Tiens-en compte dans tes suggestions, sans l\'imposer si un autre mode '
+          'est plus adapte. Style de reponse demande : ${settings.responseStyle}.',
+        ),
       );
       _chat = _model!.startChat();
       return true;
@@ -124,7 +135,7 @@ Ton rôle :
         return;
       } catch (e) {
         final msg = e.toString();
-        debugPrint('❌ Gemini erreur (tentative $attempt): $msg');
+        debugPrint('Gemini request failed (${e.runtimeType}), attempt $attempt.');
 
         final is404 =
             msg.contains('404') || msg.toLowerCase().contains('not found');
@@ -133,16 +144,35 @@ Ton rôle :
           return;
         }
 
-        final isChargeElevee = msg.toLowerCase().contains('high demand') || msg.toLowerCase().contains('429');
+        final lower = msg.toLowerCase();
+        final isInvalidKey = lower.contains('api key not valid') ||
+            lower.contains('invalid api key') ||
+            lower.contains('api_key_invalid') ||
+            lower.contains('unauthorized');
+        if (isInvalidKey) {
+          yield _messageCleInvalide;
+          return;
+        }
 
-        if (attempt < maxRetries) {
+        final isChargeElevee = lower.contains('high demand') ||
+            lower.contains('429') ||
+            lower.contains('resource_exhausted');
+        final isTemporary = isChargeElevee ||
+            lower.contains('socketexception') ||
+            lower.contains('timeoutexception') ||
+            lower.contains('500') ||
+            lower.contains('502') ||
+            lower.contains('503') ||
+            lower.contains('504');
+
+        if (isTemporary && attempt < maxRetries) {
           await Future.delayed(isChargeElevee ? const Duration(seconds: 8) : const Duration(seconds: 2));
           continue;
         }
 
         if (buffer.isEmpty) {
           yield isChargeElevee
-              ? "🤖 Service momentanément surchargé. Réessaie dans 30 secondes."
+              ? _messageQuota
               : _messageIndisponible;
         } else {
           yield "${buffer.toString()}\n\n⚠️ Réponse interrompue.";
@@ -157,15 +187,17 @@ Ton rôle :
       "🔑 Clé API Gemini manquante. Ouvre les réglages de l'assistant et "
       "saisis ta clé (obtenable sur aistudio.google.com/apikey).";
 
+  static String get _messageCleInvalide =>
+      "🔑 La clé API Gemini semble invalide. Vérifie-la dans les paramètres du chatbot.";
+
+  static String get _messageQuota =>
+      "🤖 Le quota Gemini est atteint ou le service est chargé. Réessaie plus tard.";
+
   /// 404 : le modèle demandé n'existe pas pour cette clé/région.
   static String get _messageModeleIntrouvable =>
-      "🤖 Modèle \"$_modelName\" introuvable pour ta clé/région.\n"
-      "Liste tes modèles dispo :\n"
-      "curl \"https://generativelanguage.googleapis.com/v1beta/models?key=TA_CLE\"\n"
-      "puis change _modelName dans gemini_service.dart.";
+      "🤖 Modèle introuvable pour ta clé/région. Vérifie le modèle dans les options du chatbot.";
 
-  /// Repli amical pour quota/réseau : oriente vers la recherche classique.
+  /// Message de diagnostic pour les erreurs non récupérables.
   static String get _messageIndisponible =>
-      "🤖 Assistant temporairement indisponible (quota ou région).\n"
-      "Utilise la recherche classique ci-dessous pour planifier ton trajet.";
+      "🤖 L'assistant ne répond pas pour le moment. Vérifie ta connexion, ta clé API et le modèle dans les paramètres, puis réessaie.";
 }

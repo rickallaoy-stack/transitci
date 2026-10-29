@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
@@ -91,9 +92,13 @@ class NavigationService {
   Future<NavigationSnapshot> _toSnapshot(Position position) async {
     final current = LatLng(position.latitude, position.longitude);
     final snapped = _snapToRoute(current);
-    final advanced = _advanceRouteIndex(snapped ?? current);
-    final next = _nextInstruction(advanced.routeIndex);
-    final remaining = _remainingFrom(advanced.routeIndex);
+    final routeIndex = snapped == null
+        ? _currentRouteIndex
+        : _advanceRouteIndex(snapped).routeIndex;
+    final next = snapped == null
+        ? 'Tu es hors itineraire. Rejoins le trace.'
+        : _nextInstruction(routeIndex);
+    final remaining = _remainingFrom(routeIndex);
     final arrived = _hasArrived(current);
 
     final snapshot = NavigationSnapshot(
@@ -103,7 +108,7 @@ class NavigationService {
       remainingMinutes: _minutesFromMeters(remaining),
       remainingMeters: remaining,
       hasArrived: arrived,
-      bearing: position.heading,
+      bearing: position.heading >= 0 ? position.heading : null,
     );
 
     _lastSnapshot = snapshot;
@@ -116,22 +121,60 @@ class NavigationService {
 
   LatLng? _snapToRoute(LatLng current) {
     if (_routePoints.isEmpty) return null;
+    if (_routePoints.length == 1) {
+      final onlyPoint = _routePoints.first;
+      final distance = LocationService.distanceEnMetres(
+        lat1: current.latitude,
+        lon1: current.longitude,
+        lat2: onlyPoint.latitude,
+        lon2: onlyPoint.longitude,
+      );
+      return distance <= 80 ? onlyPoint : null;
+    }
 
     double minDist = double.infinity;
     LatLng? closest;
-    int closestIndex = 0;
+    int closestIndex = _currentRouteIndex;
+    final firstIndex =
+        (_currentRouteIndex - 2).clamp(0, _routePoints.length - 2).toInt();
+    final lastIndex = (_currentRouteIndex + 60)
+        .clamp(firstIndex, _routePoints.length - 2)
+        .toInt();
 
-    for (int i = 0; i < _routePoints.length; i++) {
-      final p = _routePoints[i];
+    // Projette le GPS sur les segments proches du dernier point suivi. Cela
+    // évite les sauts vers un autre tronçon proche ou vers une portion déjà passée.
+    for (int i = firstIndex; i <= lastIndex; i++) {
+      final a = _routePoints[i];
+      final b = _routePoints[i + 1];
+      final meanLat = (a.latitude + b.latitude + current.latitude) / 3;
+      final cosLat = math.cos(meanLat * math.pi / 180);
+      final ax = a.longitude * cosLat;
+      final ay = a.latitude;
+      final bx = b.longitude * cosLat;
+      final by = b.latitude;
+      final px = current.longitude * cosLat;
+      final py = current.latitude;
+      final dx = bx - ax;
+      final dy = by - ay;
+      final lengthSquared = dx * dx + dy * dy;
+      final t = lengthSquared == 0
+          ? 0.0
+          : (((px - ax) * dx + (py - ay) * dy) / lengthSquared)
+              .clamp(0.0, 1.0)
+              .toDouble();
+      final projected = LatLng(
+        a.latitude + (b.latitude - a.latitude) * t,
+        a.longitude + (b.longitude - a.longitude) * t,
+      );
       final d = LocationService.distanceEnMetres(
         lat1: current.latitude,
         lon1: current.longitude,
-        lat2: p.latitude,
-        lon2: p.longitude,
+        lat2: projected.latitude,
+        lon2: projected.longitude,
       );
       if (d < minDist) {
         minDist = d;
-        closest = p;
+        closest = projected;
         closestIndex = i;
       }
     }

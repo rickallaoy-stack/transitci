@@ -24,6 +24,40 @@ class MapAnnotationManager {
     await addImage(name, bytes!.buffer.asUint8List());
   }
 
+  Future<void> addStationArenaImage(String name, Color color, {int size = 96}) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()));
+    final center = Offset(size / 2, size / 2);
+
+    // Halo, anneaux et socle donnent à chaque gare une silhouette de repère de jeu.
+    canvas.drawCircle(center, size * .47,
+        Paint()..color = color.withValues(alpha: .16));
+    canvas.drawCircle(center, size * .39,
+        Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = size * .045);
+    canvas.drawCircle(center, size * .31,
+        Paint()..color = const Color(0xFF17212B)..style = PaintingStyle.fill);
+    canvas.drawCircle(center, size * .285,
+        Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = size * .025);
+
+    final pedestal = Path()
+      ..moveTo(size * .27, size * .68)
+      ..lineTo(size * .73, size * .68)
+      ..lineTo(size * .64, size * .82)
+      ..lineTo(size * .36, size * .82)
+      ..close();
+    canvas.drawPath(pedestal, Paint()..color = color);
+    canvas.drawOval(
+      Rect.fromCenter(center: Offset(size / 2, size * .82), width: size * .38, height: size * .09),
+      Paint()..color = color.withValues(alpha: .8),
+    );
+    canvas.drawCircle(center, size * .105, Paint()..color = color);
+    canvas.drawCircle(center, size * .055, Paint()..color = Colors.white);
+
+    final image = await recorder.endRecording().toImage(size, size);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    await addImage(name, bytes!.buffer.asUint8List());
+  }
+
   Future<void> addNumberImage(String name, int number, Color bg) async {
     const double size = 40;
     final recorder = ui.PictureRecorder();

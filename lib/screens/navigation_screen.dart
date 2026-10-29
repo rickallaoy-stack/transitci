@@ -66,6 +66,7 @@ class _NavigationScreenState extends State<NavigationScreen>
   int _remainingMinutes = 0;
   double _remainingMeters = 0;
   bool _hasArrived = false;
+  DateTime? _lastWalkingRoutingRequest;
 
 
   Color get _bgColor => _isNight ? AppTheme.darkBg : Colors.white;
@@ -292,14 +293,28 @@ Future<void> _tracerTousLesSegments() async {
       double fromLat, double fromLon, double toLat, double toLon,
       {bool walking = true}) async {
     try {
-      final mode = walking ? 'foot' : 'driving';
+      if (walking && _lastWalkingRoutingRequest != null) {
+        final elapsed = DateTime.now().difference(_lastWalkingRoutingRequest!);
+        if (elapsed < const Duration(seconds: 1)) {
+          await Future.delayed(const Duration(seconds: 1) - elapsed);
+        }
+      }
+      // Le serveur OSRM public standard ne propose que le profil voiture :
+      // /route/v1/foot y est malgré tout traité comme une route automobile.
+      // FOSSGIS expose un serveur dédié au profil piéton.
+      final baseUrl = walking
+          ? 'https://routing.openstreetmap.de/routed-foot/route/v1/driving'
+          : 'https://router.project-osrm.org/route/v1/driving';
       final url = Uri.parse(
-        'https://router.project-osrm.org/route/v1/$mode/'
+        '$baseUrl/'
         '$fromLon,$fromLat;$toLon,$toLat'
         '?overview=full&geometries=geojson',
       );
 
-      final response = await http.get(url).timeout(
+      if (walking) _lastWalkingRoutingRequest = DateTime.now();
+      final response = await http.get(url, headers: const {
+        'User-Agent': 'TransitCI/0.1.0',
+      }).timeout(
         const Duration(seconds: 6),
         onTimeout: () => http.Response('', 408),
       );
@@ -339,13 +354,13 @@ Future<void> _placerMarqueurs() async {
     if (s.gare == null) continue;
 
     final imageName = switch (s.gare!.type) {
-      TransportType.woroWoro => 'circle_orange',
-      TransportType.gbaka    => 'circle_green',
-      TransportType.sotra    => 'circle_blue',
-      TransportType.yango    => 'circle_orange',
+      TransportType.woroWoro => 'arena_orange',
+      TransportType.gbaka    => 'arena_green',
+      TransportType.sotra    => 'arena_blue',
+      TransportType.yango    => 'arena_yellow',
     };
 
-    final baseSize = i == 0 ? 1.3 : 1.6;
+    final baseSize = i == 0 ? 0.75 : 0.9;
     final symbol = await _annotationManager!.addMarker(
       id: 'gare_$i',
       position: LatLng(s.deLatitude, s.deLongitude),
@@ -354,25 +369,15 @@ Future<void> _placerMarqueurs() async {
     );
     _symbols['gare_$i'] = symbol;
 
-    // Point blanc intérieur (correspondance)
-    if (i > 0) {
-      final dot = await _annotationManager!.addMarker(
-        id: 'gare_dot_$i',
-        position: LatLng(s.deLatitude, s.deLongitude),
-        imageName: 'circle_white',
-        size: 0.9,
-      );
-      _symbols['gare_dot_$i'] = dot;
-
-      final label = await _annotationManager!.addTextMarker(
-        id: 'gare_label_$i',
-        position: LatLng(s.deLatitude, s.deLongitude),
-        text: s.gare!.nom,
-        size: 11.0,
-        color: '#222222',
-      );
-      _symbols['gare_label_$i'] = label;
-    }
+    final label = await _annotationManager!.addTextMarker(
+      id: 'gare_label_$i',
+      position: LatLng(s.deLatitude, s.deLongitude),
+      text: s.gare!.nom,
+      size: i == 0 ? 11.0 : 12.0,
+      color: _isNight ? '#FFFFFF' : '#17212B',
+      anchor: 'top',
+    );
+    _symbols['gare_label_$i'] = label;
   }
 
   // Marqueur DESTINATION
@@ -386,7 +391,7 @@ Future<void> _placerMarqueurs() async {
   _symbols['destination'] = dest;
 }
 
-  void _ajusterCamera() {
+  Future<void> _ajusterCamera() async {
     if (_routePoints.isEmpty || _mapController == null) return;
 
     double minLat = _routePoints.first.latitude;
@@ -401,7 +406,7 @@ Future<void> _placerMarqueurs() async {
       if (p.longitude > maxLon) maxLon = p.longitude;
     }
 
-    _mapController!.animateCamera(
+    await _mapController!.animateCamera(
       CameraUpdate.newLatLngBounds(
         LatLngBounds(
           southwest: LatLng(minLat - 0.003, minLon - 0.003),
@@ -410,6 +415,17 @@ Future<void> _placerMarqueurs() async {
         left: 100, top: 100, right: 100, bottom: 100,
       ),
     );
+    final fitted = await _mapController!.queryCameraPosition();
+    if (fitted != null && mounted && !_isDisposed) {
+      await _mapController!.animateCamera(
+        CameraUpdate.newCameraPosition(CameraPosition(
+          target: fitted.target,
+          zoom: fitted.zoom,
+          tilt: 55,
+          bearing: -12,
+        )),
+      );
+    }
   }
 
   void _segmentSuivant() {
@@ -473,13 +489,14 @@ Future<void> _placerMarqueurs() async {
       _onArrived();
     }
 
-    if (_autoRecenter && _mapController != null && snapshot.snappedPosition != null) {
+    if (_autoRecenter && _mapController != null) {
       _mapController!.animateCamera(
         CameraUpdate.newCameraPosition(
           CameraPosition(
-            target: snapshot.snappedPosition!,
+            target: snapshot.snappedPosition ?? snapshot.position,
             zoom: 17.5,
-            tilt: 45,
+            tilt: 55,
+            bearing: snapshot.bearing ?? 0,
           ),
         ),
       );
@@ -533,6 +550,8 @@ Future<void> _placerMarqueurs() async {
                 _userLon ?? widget.destLon,
               ),
               zoom: 14,
+              tilt: 52,
+              bearing: -12,
             ),
             styleString: _isNight ? MapConfig.styleUrlDark : MapConfig.styleUrl,
             onMapCreated: (controller) {
@@ -547,6 +566,10 @@ Future<void> _placerMarqueurs() async {
               await _annotationManager?.addColoredCircleImage('circle_white',  const Color(0xFFFFFFFF), 44);
               await _annotationManager?.addColoredCircleImage('circle_depart', const Color(0xFF00C896), 40);
               await _annotationManager?.addColoredCircleImage('circle_transfer_ring', const Color(0xFF222222), 52);
+              await _annotationManager?.addStationArenaImage('arena_orange', const Color(0xFFFF6B2B));
+              await _annotationManager?.addStationArenaImage('arena_green', const Color(0xFF00C896));
+              await _annotationManager?.addStationArenaImage('arena_blue', const Color(0xFF2196F3));
+              await _annotationManager?.addStationArenaImage('arena_yellow', const Color(0xFFFFCC00));
 
               await _annotationManager?.addPinImage('pin_depart', const Color(0xFF00C896));
               await _annotationManager?.addPinImage('pin_destination', const Color(0xFFFF6B2B));
@@ -559,8 +582,8 @@ Future<void> _placerMarqueurs() async {
                       CameraPosition(
                         target: pos.target,
                         zoom: pos.zoom,
-                        tilt: 45,
-                        bearing: 0,
+                        tilt: 52,
+                        bearing: -12,
                       ),
                     ),
                   );

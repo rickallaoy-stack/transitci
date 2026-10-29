@@ -6,6 +6,7 @@ import '../../app_theme.dart';
 import '../../config/gemini_config.dart';
 import '../../services/gemini_service.dart';
 import '../../services/guide_service.dart';
+import '../../services/assistant_settings_service.dart';
 
 // ─────────────────────────────────────────────
 //  Data model
@@ -23,6 +24,13 @@ class _Message {
   final bool isUser;
   final bool isTyping;
   final DateTime time;
+}
+
+class _AssistantSettingsDraft {
+  const _AssistantSettingsDraft({required this.apiKey, required this.settings});
+
+  final String apiKey;
+  final AssistantSettings settings;
 }
 
 // ─────────────────────────────────────────────
@@ -66,12 +74,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   Future<void> _initAssistant() async {
-    final key = await GeminiConfig.apiKey;
-    setState(() => _isConfigured = key.isNotEmpty);
-    if (_isConfigured) await GeminiService.init();
+    final ready = await GeminiService.init();
     GuideService().start();
 
-    if (mounted && _messages.isEmpty) {
+    if (!mounted) return;
+    setState(() => _isConfigured = ready);
+    if (_messages.isEmpty) {
       setState(() {
         _messages.add(_Message(
           text: "Salut ! 👋 Je suis TransitBot.\n"
@@ -96,7 +104,13 @@ class _AssistantScreenState extends State<AssistantScreen> {
     _scrollToBottom();
 
     final assistantIndex = _messages.length - 1;
-    final ctx = _buildContext();
+    String ctx;
+    try {
+      ctx = await _buildContext();
+    } catch (_) {
+      ctx = 'TransitBot répond en français et aide pour les déplacements à Abidjan.';
+    }
+    if (!mounted) return;
 
     await _guideSub?.cancel();
     GuideService().start();
@@ -126,12 +140,14 @@ class _AssistantScreenState extends State<AssistantScreen> {
     );
   }
 
-  String _buildContext() {
+  Future<String> _buildContext() async {
+    final settings = await AssistantSettingsService.load();
     final h = DateTime.now().hour;
     final p = h < 9 ? 'matin' : h < 17 ? 'journée' : h < 21 ? 'soir' : 'nuit';
     return 'Heure : ${h}h. Période : $p. '
         'Position utilisateur : non renseignée. '
-        'Préférence : bus privilégié, correspondances acceptées.';
+        'Transport préféré : ${settings.preferredTransport}. '
+        'Style de réponse : ${settings.responseStyle}.';
   }
 
   void _resetConversation() {
@@ -147,37 +163,148 @@ class _AssistantScreenState extends State<AssistantScreen> {
   }
 
   Future<void> _ouvrirReglages() async {
-    final ctrl = TextEditingController(text: await GeminiConfig.apiKey);
-    if (!mounted) return;
-    final result = await showDialog<String>(
+    final initialSettings = await AssistantSettingsService.load();
+    final keyController = TextEditingController(text: await GeminiConfig.apiKey);
+    final modelController = TextEditingController(text: initialSettings.model);
+    if (!mounted) {
+      keyController.dispose();
+      modelController.dispose();
+      return;
+    }
+    var temperature = initialSettings.temperature;
+    var maxTokens = initialSettings.maxOutputTokens;
+    var transport = initialSettings.preferredTransport;
+    var responseStyle = initialSettings.responseStyle;
+    final result = await showDialog<_AssistantSettingsDraft>(
       context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('Clé API Gemini'),
-        content: Column(mainAxisSize: MainAxisSize.min, children: [
-          const Text('Stockée localement sur l\'appareil.', style: TextStyle(fontSize: 13)),
-          const SizedBox(height: 12),
-          TextField(
-            controller: ctrl,
-            obscureText: true,
-            decoration: const InputDecoration(hintText: 'AIza...', prefixIcon: Icon(Icons.key)),
+      builder: (dialogContext) => StatefulBuilder(
+        builder: (context, setDialogState) => AlertDialog(
+          title: const Text('Paramètres du chatbot'),
+          content: SizedBox(
+            width: 420,
+            child: SingleChildScrollView(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  const Text('Clé API Gemini', style: TextStyle(fontWeight: FontWeight.w600)),
+                  const SizedBox(height: 6),
+                  TextField(
+                    controller: keyController,
+                    obscureText: true,
+                    decoration: const InputDecoration(
+                      hintText: 'AIza...',
+                      prefixIcon: Icon(Icons.key),
+                      helperText: 'Enregistrée uniquement sur cet appareil.',
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  const Text('Modèle Gemini'),
+                  TextField(
+                    controller: modelController,
+                    decoration: const InputDecoration(
+                      hintText: 'gemini-flash-latest',
+                      helperText: 'Nom du modèle accessible avec ta clé.',
+                    ),
+                  ),
+                  const SizedBox(height: 12),
+                  Row(
+                    children: [
+                      const Expanded(child: Text('Créativité')),
+                      Text(temperature.toStringAsFixed(1)),
+                    ],
+                  ),
+                  Slider(
+                    value: temperature.clamp(0, 2).toDouble(),
+                    min: 0,
+                    max: 2,
+                    divisions: 20,
+                    label: temperature.toStringAsFixed(1),
+                    onChanged: (value) => setDialogState(() => temperature = value),
+                  ),
+                  DropdownButtonFormField<int>(
+                    initialValue: maxTokens,
+                    decoration: const InputDecoration(labelText: 'Longueur maximale'),
+                    items: const [256, 512, 1024, 2048]
+                        .map((value) => DropdownMenuItem(value: value, child: Text('$value jetons')))
+                        .toList(),
+                    onChanged: (value) {
+                      if (value != null) setDialogState(() => maxTokens = value);
+                    },
+                  ),
+                  DropdownButtonFormField<String>(
+                    initialValue: transport,
+                    decoration: const InputDecoration(labelText: 'Transport préféré'),
+                    items: const ['SOTRA', 'Gbaka', 'Woro-Woro', 'Yango', 'Aucun']
+                        .map((value) => DropdownMenuItem(value: value, child: Text(value)))
+                        .toList(),
+                    onChanged: (value) {
+                      if (value != null) setDialogState(() => transport = value);
+                    },
+                  ),
+                  DropdownButtonFormField<String>(
+                    initialValue: responseStyle,
+                    decoration: const InputDecoration(labelText: 'Style des réponses'),
+                    items: const [
+                      DropdownMenuItem(value: 'Concise', child: Text('Concises')),
+                      DropdownMenuItem(value: 'Simple', child: Text('Mots simples')),
+                      DropdownMenuItem(value: 'Detaillee', child: Text('Détaillées')),
+                    ],
+                    onChanged: (value) {
+                      if (value != null) setDialogState(() => responseStyle = value);
+                    },
+                  ),
+                ],
+              ),
+            ),
           ),
-        ]),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('Annuler')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, ctrl.text.trim()), child: const Text('Enregistrer')),
-        ],
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('Annuler'),
+            ),
+            FilledButton(
+              onPressed: () => Navigator.pop(
+                dialogContext,
+                _AssistantSettingsDraft(
+                  apiKey: keyController.text.trim(),
+                  settings: AssistantSettings(
+                    model: modelController.text.trim().isEmpty
+                        ? 'gemini-flash-latest'
+                        : modelController.text.trim(),
+                    temperature: temperature,
+                    maxOutputTokens: maxTokens,
+                    preferredTransport: transport,
+                    responseStyle: responseStyle,
+                  ),
+                ),
+              ),
+              child: const Text('Enregistrer'),
+            ),
+          ],
+        ),
       ),
     );
     if (result != null) {
+      if (result.apiKey.isEmpty) {
+        await GeminiConfig.clearApiKey();
+      } else {
+        await GeminiConfig.setApiKey(result.apiKey);
+      }
+      await AssistantSettingsService.save(result.settings);
       final ok = await GeminiService.init();
-      await GeminiConfig.setApiKey(result);
+      if (!mounted) return;
       setState(() => _isConfigured = ok);
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
-          content: Text(ok ? 'Clé enregistrée ✅' : 'Clé vide — assistant indisponible.'),
+          content: Text(ok
+              ? 'Paramètres enregistrés. Le modèle sera vérifié au prochain message.'
+              : 'Paramètres enregistrés. TransitBot utilisera les réponses hors ligne.'),
         ));
       }
     }
+    keyController.dispose();
+    modelController.dispose();
   }
 
   void _scrollToBottom() {
@@ -288,13 +415,16 @@ class _AssistantScreenState extends State<AssistantScreen> {
           ),
         ]),
         const SizedBox(width: 10),
-        const Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-          Text('TransitBot', style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700)),
+        Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+          const Text(
+            'TransitBot',
+            style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
+          ),
           Text(
-            'En ligne',
+            _isConfigured ? 'Gemini prêt' : 'Mode hors ligne',
             style: TextStyle(
               fontSize: 12,
-              color: Color(0xFF34A853),
+              color: _isConfigured ? const Color(0xFF34A853) : Colors.orange,
               fontWeight: FontWeight.w500,
             ),
           ),
@@ -306,7 +436,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
         IconButton(
           tooltip: 'Options',
           icon: const Icon(Icons.more_vert),
-          onPressed: _ouvrirReglages,
+          onPressed: _isStreaming ? null : _ouvrirReglages,
         ),
       ],
     );

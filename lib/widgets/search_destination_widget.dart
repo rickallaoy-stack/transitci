@@ -369,7 +369,7 @@ class _SearchDestinationWidgetState extends State<SearchDestinationWidget> {
   void dispose() {
     _searchDebounce?.cancel();
     _controller.dispose();
-    _focusNode.dispose();
+    if (widget.focusNode == null) _focusNode.dispose();
     super.dispose();
   }
 }
