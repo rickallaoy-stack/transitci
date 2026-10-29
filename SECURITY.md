@@ -20,4 +20,4 @@ Révoquer puis remplacer les anciennes clés fournisseur concernées : `GEMINI_A
 
 ## Signature Android
 
-La signature de production est configurée séparément à partir d'un fichier local `android/key.properties`, ignoré par Git. Conserver le keystore et son mot de passe dans un stockage sécurisé et sauvegardé ; leur perte peut empêcher la publication de mises à jour de l'application.
+La signature de production est configurée séparément à partir d'un fichier local `android/key.properties`, ignoré par Git. Copier `android/key.properties.example` vers `android/key.properties`, puis renseigner les chemins et identifiants locaux. Créer le keystore hors du dépôt, par exemple avec `keytool -genkey -v -keystore <chemin-local>/transit-ci-release.jks -keyalg RSA -keysize 2048 -validity 10000 -alias <alias-local>`. Conserver le keystore et son mot de passe dans un stockage sécurisé et sauvegardé ; leur perte peut empêcher la publication de mises à jour de l'application. Une build release ne doit jamais être signée avec la clé debug.

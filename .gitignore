@@ -27,6 +27,9 @@ build/
 **/Flutter/Flutter.podspec
 **/Pods/
 **/Runner.xcworkspace/
+android/key.properties
+*.jks
+*.keystore
 
 # Generated files
 .flutter-plugins

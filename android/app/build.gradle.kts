@@ -1,5 +1,11 @@
 import java.util.Properties
 
+val releaseSigningProperties = Properties()
+val releaseSigningPropertiesFile = rootProject.file("key.properties")
+if (releaseSigningPropertiesFile.exists()) {
+    releaseSigningPropertiesFile.inputStream().use(releaseSigningProperties::load)
+}
+
 plugins {
     id("com.android.application")
     id("kotlin-android")
@@ -32,9 +38,20 @@ android {
         }
     }
 
+    signingConfigs {
+        create("release") {
+            if (releaseSigningPropertiesFile.exists()) {
+                storeFile = file(releaseSigningProperties["storeFile"] as String)
+                storePassword = releaseSigningProperties["storePassword"] as String
+                keyAlias = releaseSigningProperties["keyAlias"] as String
+                keyPassword = releaseSigningProperties["keyPassword"] as String
+            }
+        }
+    }
+
     buildTypes {
         release {
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = signingConfigs.getByName("release")
         }
     }
 }
