@@ -40,15 +40,16 @@ class _NavigationScreenState extends State<NavigationScreen>
   MapLibreMapController? _mapController;
   MapAnnotationManager? _annotationManager;
   bool _styleLoaded = false;
-  final Map<String, Line> _lines = {};
   final Map<String, Symbol> _symbols = {};
   List<LatLng> _routePoints = [];
   bool _isLoading = true;
   String? _erreur;
   double? _userLat;
   double? _userLon;
-  bool _autoTheme = false;
+  bool _settingsLoaded = false;
+  bool _isNight = false;
   bool _panelExpanded = false;
+  bool _isDisposed = false;
 
   int _segmentActif = 0;
 
@@ -59,7 +60,6 @@ class _NavigationScreenState extends State<NavigationScreen>
 
   final NavigationService _navService = NavigationService();
   StreamSubscription<NavigationSnapshot>? _navSubscription;
-  LatLng? _liveUserPosition;
   bool _isNavigating = false;
   bool _autoRecenter = true;
   String _nextInstruction = 'Tape sur play pour démarrer le guidage';
@@ -67,11 +67,6 @@ class _NavigationScreenState extends State<NavigationScreen>
   double _remainingMeters = 0;
   bool _hasArrived = false;
 
-  bool get _isNight {
-    if (!_autoTheme) return false;
-    final h = DateTime.now().hour;
-    return h >= 19 || h < 6;
-  }
 
   Color get _bgColor => _isNight ? AppTheme.darkBg : Colors.white;
   Color get _textColor => _isNight ? AppTheme.darkTextPrimary : const Color(0xFF0A0A0A);
@@ -146,9 +141,18 @@ class _NavigationScreenState extends State<NavigationScreen>
   }
 
   Future<void> _loadSettings() async {
-    final auto = await SettingsService.getAutoTheme();
+    var auto = false;
+    try {
+      auto = await SettingsService.getAutoTheme();
+    } catch (_) {
+      // réglage illisible : thème jour par défaut
+    }
     if (!mounted) return;
-    setState(() => _autoTheme = auto);
+    final h = DateTime.now().hour;
+    setState(() {
+      _isNight = auto && (h >= 19 || h < 6);
+      _settingsLoaded = true;
+    });
   }
 
   Future<void> _initialiserNavigation() async {
@@ -165,9 +169,17 @@ class _NavigationScreenState extends State<NavigationScreen>
       _userLat = positionLat;
       _userLon = positionLon;
 
-      // Attendre que le style soit chargé
-      while (!_styleLoaded) {
+      // Attendre que le style soit chargé (20 s maximum)
+      var tentatives = 0;
+      while (!_styleLoaded && mounted && !_isDisposed && tentatives < 200) {
         await Future.delayed(const Duration(milliseconds: 100));
+        tentatives++;
+      }
+      if (!mounted || _isDisposed) return;
+      if (!_styleLoaded) {
+        setState(() => _erreur =
+            'Impossible de charger la carte. Vérifie ta connexion et réessaie.');
+        return;
       }
       await _tracerTousLesSegments();
       await _placerMarqueurs();
@@ -182,7 +194,7 @@ class _NavigationScreenState extends State<NavigationScreen>
   }
 
 Future<void> _tracerTousLesSegments() async {
-  if (!_styleLoaded || _annotationManager == null) return;
+  if (!_styleLoaded || _annotationManager == null || _isDisposed || !mounted) return;
   final allPoints = <LatLng>[];
   final segments = widget.trajet.segments;
 
@@ -307,16 +319,17 @@ Future<void> _tracerTousLesSegments() async {
   }
 
 Future<void> _placerMarqueurs() async {
-  if (!_styleLoaded || _annotationManager == null) return;
+  if (!_styleLoaded || _annotationManager == null || _isDisposed || !mounted) return;
   // Marqueur DÉPART
   if (_userLat != null && _userLon != null) {
-    final s = await _annotationManager?.addMarker(
+    final s = await _annotationManager!.addMarker(
       id: 'depart',
       position: LatLng(_userLat!, _userLon!),
-      imageName: 'circle_depart',
-      size: 1.2,
+      imageName: 'pin_depart',
+      size: 1.0,
+      anchor: 'bottom',
     );
-    if (s != null) _symbols['depart'] = s;
+    _symbols['depart'] = s;
   }
 
   // Marqueurs GARES de correspondance
@@ -332,34 +345,45 @@ Future<void> _placerMarqueurs() async {
       TransportType.yango    => 'circle_orange',
     };
 
-    final symbol = await _annotationManager?.addMarker(
+    final baseSize = i == 0 ? 1.3 : 1.6;
+    final symbol = await _annotationManager!.addMarker(
       id: 'gare_$i',
       position: LatLng(s.deLatitude, s.deLongitude),
       imageName: imageName,
-      size: 1.0,
+      size: baseSize,
     );
-    if (symbol != null) _symbols['gare_$i'] = symbol;
+    _symbols['gare_$i'] = symbol;
 
     // Point blanc intérieur (correspondance)
     if (i > 0) {
-      final dot = await _annotationManager?.addMarker(
+      final dot = await _annotationManager!.addMarker(
         id: 'gare_dot_$i',
         position: LatLng(s.deLatitude, s.deLongitude),
         imageName: 'circle_white',
-        size: 0.6,
+        size: 0.9,
       );
-      if (dot != null) _symbols['gare_dot_$i'] = dot;
+      _symbols['gare_dot_$i'] = dot;
+
+      final label = await _annotationManager!.addTextMarker(
+        id: 'gare_label_$i',
+        position: LatLng(s.deLatitude, s.deLongitude),
+        text: s.gare!.nom,
+        size: 11.0,
+        color: '#222222',
+      );
+      _symbols['gare_label_$i'] = label;
     }
   }
 
   // Marqueur DESTINATION
-  final dest = await _annotationManager?.addMarker(
+  final dest = await _annotationManager!.addMarker(
     id: 'destination',
     position: LatLng(widget.destLat, widget.destLon),
-    imageName: 'circle_red',
-    size: 1.2,
+    imageName: 'pin_destination',
+    size: 1.0,
+    anchor: 'bottom',
   );
-  if (dest != null) _symbols['destination'] = dest;
+  _symbols['destination'] = dest;
 }
 
   void _ajusterCamera() {
@@ -433,14 +457,12 @@ Future<void> _placerMarqueurs() async {
       _nextInstruction = 'Guidage arrêté';
       _remainingMinutes = 0;
       _remainingMeters = 0;
-      _liveUserPosition = null;
     });
   }
 
   void _onNavigationSnapshot(NavigationSnapshot snapshot) {
-    if (!mounted) return;
+    if (!mounted || _isDisposed) return;
     setState(() {
-      _liveUserPosition = snapshot.snappedPosition ?? snapshot.position;
       _nextInstruction = snapshot.nextInstruction;
       _remainingMinutes = snapshot.remainingMinutes;
       _remainingMeters = snapshot.remainingMeters;
@@ -453,7 +475,13 @@ Future<void> _placerMarqueurs() async {
 
     if (_autoRecenter && _mapController != null && snapshot.snappedPosition != null) {
       _mapController!.animateCamera(
-        CameraUpdate.newLatLngZoom(snapshot.snappedPosition!, 17.5),
+        CameraUpdate.newCameraPosition(
+          CameraPosition(
+            target: snapshot.snappedPosition!,
+            zoom: 17.5,
+            tilt: 45,
+          ),
+        ),
       );
     }
   }
@@ -497,7 +525,7 @@ Future<void> _placerMarqueurs() async {
     return Scaffold(
       body: Stack(
         children: [
-          MapLibreMap(
+          if (_settingsLoaded) MapLibreMap(
             key: const ValueKey('navigation_maplibre_map'),
             initialCameraPosition: CameraPosition(
               target: LatLng(
@@ -506,7 +534,7 @@ Future<void> _placerMarqueurs() async {
               ),
               zoom: 14,
             ),
-            styleString: MapConfig.styleUrl,
+            styleString: _isNight ? MapConfig.styleUrlDark : MapConfig.styleUrl,
             onMapCreated: (controller) {
               _mapController = controller;
               _annotationManager = MapAnnotationManager(controller);
@@ -516,8 +544,29 @@ Future<void> _placerMarqueurs() async {
               await _annotationManager?.addColoredCircleImage('circle_green',  const Color(0xFF4CAF50), 36);
               await _annotationManager?.addColoredCircleImage('circle_blue',   const Color(0xFF2196F3), 36);
               await _annotationManager?.addColoredCircleImage('circle_red',    const Color(0xFFF44336), 40);
-              await _annotationManager?.addColoredCircleImage('circle_white',  const Color(0xFFFFFFFF), 28);
+              await _annotationManager?.addColoredCircleImage('circle_white',  const Color(0xFFFFFFFF), 44);
               await _annotationManager?.addColoredCircleImage('circle_depart', const Color(0xFF00C896), 40);
+              await _annotationManager?.addColoredCircleImage('circle_transfer_ring', const Color(0xFF222222), 52);
+
+              await _annotationManager?.addPinImage('pin_depart', const Color(0xFF00C896));
+              await _annotationManager?.addPinImage('pin_destination', const Color(0xFFFF6B2B));
+
+              if (mounted && _mapController != null) {
+                final pos = await _mapController!.queryCameraPosition();
+                if (pos != null) {
+                  _mapController!.animateCamera(
+                    CameraUpdate.newCameraPosition(
+                      CameraPosition(
+                        target: pos.target,
+                        zoom: pos.zoom,
+                        tilt: 45,
+                        bearing: 0,
+                      ),
+                    ),
+                  );
+                }
+              }
+
               setState(() => _styleLoaded = true);
             },
             onCameraMove: (position) {},
@@ -1164,6 +1213,7 @@ Future<void> _placerMarqueurs() async {
 
   @override
   void dispose() {
+    _isDisposed = true;
     _navSubscription?.cancel();
     _navService.stopNavigation();
     _panelController.dispose();
@@ -1172,3 +1222,4 @@ Future<void> _placerMarqueurs() async {
     super.dispose();
   }
 }
+
