@@ -3,7 +3,13 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 class ChauffeurService {
   final SupabaseClient _client = Supabase.instance.client;
 
-  String get _chauffeurId => _client.auth.currentUser!.id;
+  String get _chauffeurId {
+    final user = _client.auth.currentUser;
+    if (user == null) {
+      throw StateError('Une connexion chauffeur est requise.');
+    }
+    return user.id;
+  }
 
   // ---------- Lignes ----------
   Future<List<Map<String, dynamic>>> recupererLignes() async {

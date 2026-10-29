@@ -8,6 +8,17 @@ Déployer les fonctions `gemini-proxy` et `weather-proxy` après avoir configur�
 
 Les limites en mémoire des Edge Functions sont une protection de base et ne constituent pas un quota global distribué. Configurer aussi des plafonds de dépenses et des alertes chez les fournisseurs. Pour une limitation globale, utiliser un stockage partagé ou une passerelle disposant de quotas distribués.
 
+## Authentification chauffeur et RLS
+
+Les écrans chauffeur exigent une session Supabase. Le fichier `supabase/policies.sql` contient des politiques de départ basées sur l'hypothèse que `chauffeurs.id` et chaque `chauffeur_id` correspondent à `auth.uid()`. Vérifier les colonnes et les droits du projet avant de l'exécuter. Les vues statistiques doivent aussi être vérifiées pour éviter qu'une vue `SECURITY DEFINER` ne contourne le RLS.
+
+Scénarios de vérification après application :
+
+- Un visiteur `anon` lit les lignes, les arrêts et les positions nécessaires à la carte, et ne peut ni écrire sur les tables chauffeur ni lire les profils privés.
+- Le chauffeur A peut lire et modifier uniquement ses sessions, activités, trajets et position.
+- Le chauffeur B ne peut pas lire, modifier ou supprimer les lignes appartenant à A, même en remplaçant `chauffeur_id` dans une requête.
+- Les visiteurs peuvent signaler un arrêt en attente ; ils ne peuvent pas le publier comme validé.
+
 ## Configuration de l'application
 
 Fournir `SUPABASE_URL`, `SUPABASE_PUBLISHABLE_KEY` et `MAPTILER_API_KEY` au build via la configuration locale ou des `--dart-define`. Les clés MapTiler sont visibles dans une application mobile : restreindre leur usage à l'application lorsque le fournisseur le permet et configurer des quotas. Une clé publishable Supabase est publique ; elle ne donne pas à elle seule accès aux données. La sécurité des données dépend notamment des politiques RLS.

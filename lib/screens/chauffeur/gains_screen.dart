@@ -23,7 +23,17 @@ class _GainsScreenState extends State<GainsScreen> {
   Future<void> _charger() async {
     setState(() => _chargement = true);
     try {
-      final chauffeurId = supabase.auth.currentUser!.id;
+      final chauffeurId = supabase.auth.currentUser?.id;
+      if (chauffeurId == null) {
+        if (mounted) {
+          setState(() {
+            _trajets = [];
+            _totalSemaine = 0;
+            _chargement = false;
+          });
+        }
+        return;
+      }
       final ilYA7Jours = DateTime.now().subtract(const Duration(days: 7));
 
       final data = await supabase
