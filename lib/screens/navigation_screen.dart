@@ -1,5 +1,6 @@
 import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
@@ -13,6 +14,8 @@ import '../services/guide_service.dart';
 import '../models/trajet.dart';
 import '../models/gare.dart';
 import '../services/settings_service.dart';
+import '../services/weather_service.dart';
+import '../models/weather_snapshot.dart';
 import '../app_theme.dart';
 import '../widgets/ai_guide_overlay.dart';
 
@@ -65,6 +68,10 @@ class _NavigationScreenState extends State<NavigationScreen>
   double _avatarTargetBearing = 0;
   bool _avatarUpdatePending = false;
   bool? _stationLabelsVisible;
+  WeatherSnapshot? _weatherHud;
+  DateTime _hudNow = DateTime.now();
+  double? _currentHeading;
+  Timer? _clockTimer;
 
   int _segmentActif = 0;
 
@@ -161,6 +168,9 @@ class _NavigationScreenState extends State<NavigationScreen>
 
     _loadSettings();
     _initialiserNavigation();
+    _clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
+      if (mounted) setState(() => _hudNow = DateTime.now());
+    });
     GuideService().start();
     WidgetsBinding.instance.addPostFrameCallback((_) {
       GuideService().triggerStep(GuideStep.navigating);
@@ -244,6 +254,7 @@ class _NavigationScreenState extends State<NavigationScreen>
 
       _userLat = positionLat;
       _userLon = positionLon;
+      unawaited(_loadWeatherHud(positionLat, positionLon));
 
       // Attendre que le style soit chargé (20 s maximum)
       var tentatives = 0;
@@ -267,6 +278,20 @@ class _NavigationScreenState extends State<NavigationScreen>
       if (mounted) setState(() => _erreur = e.toString());
     } finally {
       if (mounted) setState(() => _isLoading = false);
+    }
+  }
+
+  Future<void> _loadWeatherHud(double? lat, double? lon) async {
+    try {
+      final snapshot = await WeatherService.instance.fetchCurrent(
+        lat: lat,
+        lon: lon,
+      );
+      if (mounted && snapshot != null) {
+        setState(() => _weatherHud = snapshot);
+      }
+    } catch (_) {
+      // Weather is supplementary; navigation remains usable without it.
     }
   }
 
@@ -638,6 +663,9 @@ Future<void> _placerMarqueurs() async {
       _remainingMinutes = snapshot.remainingMinutes;
       _remainingMeters = snapshot.remainingMeters;
       _hasArrived = snapshot.hasArrived;
+      if (snapshot.bearing != null && snapshot.bearing! >= 0) {
+        _currentHeading = snapshot.bearing;
+      }
     });
 
     if (snapshot.hasArrived) {
@@ -872,6 +900,9 @@ Future<void> _placerMarqueurs() async {
                     Navigator.pop(context);
                   },
                   child: Container(
+                    width: ExplorerTheme.hitTarget,
+                    height: ExplorerTheme.hitTarget,
+                    alignment: Alignment.center,
                     padding: const EdgeInsets.all(10),
                     decoration: BoxDecoration(
                       color: _bgColor.withValues(alpha: 0.9),
@@ -924,6 +955,9 @@ Future<void> _placerMarqueurs() async {
                      _ajusterCamera();
                    },
                    child: Container(
+                     width: ExplorerTheme.hitTarget,
+                     height: ExplorerTheme.hitTarget,
+                     alignment: Alignment.center,
                      padding: const EdgeInsets.all(10),
                      decoration: BoxDecoration(
                        color: _bgColor.withValues(alpha: 0.9),
@@ -946,6 +980,9 @@ Future<void> _placerMarqueurs() async {
                    GestureDetector(
                      onTap: _isNavigating ? _stopNavigation : _startNavigation,
                      child: Container(
+                       width: ExplorerTheme.hitTarget,
+                       height: ExplorerTheme.hitTarget,
+                       alignment: Alignment.center,
                        padding: const EdgeInsets.all(10),
                        decoration: BoxDecoration(
                          color: _isNavigating
@@ -972,6 +1009,9 @@ Future<void> _placerMarqueurs() async {
                      GestureDetector(
                        onTap: _toggleRecenter,
                        child: Container(
+                         width: ExplorerTheme.hitTarget,
+                         height: ExplorerTheme.hitTarget,
+                         alignment: Alignment.center,
                          padding: const EdgeInsets.all(10),
                          decoration: BoxDecoration(
                            color: _bgColor.withValues(alpha: 0.9),
@@ -997,6 +1037,38 @@ Future<void> _placerMarqueurs() async {
                        ),
                      ),
                  ],
+              ],
+            ),
+          ),
+
+          Positioned(
+            top: MediaQuery.of(context).padding.top + 68,
+            left: ExplorerTheme.mapPanelHorizontal,
+            right: ExplorerTheme.mapPanelHorizontal,
+            child: Row(
+              children: [
+                _buildHudChip(
+                  icon: Icons.access_time_rounded,
+                  label: '${_hudNow.hour.toString().padLeft(2, '0')}:${_hudNow.minute.toString().padLeft(2, '0')}',
+                ),
+                const SizedBox(width: 8),
+                Expanded(
+                  child: _buildHudChip(
+                    icon: Icons.wb_cloudy_rounded,
+                    label: _weatherHud == null
+                        ? 'Météo ···'
+                        : '${_weatherHud!.emoji} ${_weatherHud!.temperatureLabel}',
+                    tooltip: _weatherHud?.description ?? 'Météo indisponible',
+                  ),
+                ),
+                const SizedBox(width: 8),
+                _buildHudChip(
+                  icon: Icons.navigation_rounded,
+                  label: _currentHeading == null
+                      ? '--°'
+                      : '${_currentHeading!.round()}°',
+                  heading: _currentHeading,
+                ),
               ],
             ),
           ),
@@ -1122,6 +1194,19 @@ Future<void> _placerMarqueurs() async {
 
             _buildEtapeCourante(),
 
+            if (widget.trajet.segments.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              ClipRRect(
+                borderRadius: BorderRadius.circular(4),
+                child: LinearProgressIndicator(
+                  value: (_segmentActif + 1) / widget.trajet.segments.length,
+                  minHeight: 4,
+                  backgroundColor: _surfaceColor,
+                  valueColor: AlwaysStoppedAnimation<Color>(_couleurPrincipale),
+                ),
+              ),
+            ],
+
             const SizedBox(height: 14),
 
             Row(
@@ -1234,6 +1319,53 @@ Future<void> _placerMarqueurs() async {
         ),
       ),
     );
+  }
+
+  Widget _buildHudChip({
+    required IconData icon,
+    required String label,
+    String? tooltip,
+    double? heading,
+  }) {
+    final chip = Container(
+      height: 38,
+      padding: const EdgeInsets.symmetric(horizontal: 10),
+      decoration: BoxDecoration(
+        color: _bgColor.withValues(alpha: 0.94),
+        borderRadius: BorderRadius.circular(ExplorerTheme.radiusSheet),
+        border: Border.all(
+          color: _isNight ? AppTheme.darkStroke : Colors.white,
+        ),
+        boxShadow: [
+          BoxShadow(
+            color: Colors.black.withValues(alpha: 0.12),
+            blurRadius: 10,
+            offset: const Offset(0, 3),
+          ),
+        ],
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Transform.rotate(
+            angle: heading == null ? 0 : heading * math.pi / 180,
+            child: Icon(icon, size: 16, color: ExplorerTheme.lagoonDeep),
+          ),
+          const SizedBox(width: 6),
+          Text(
+            label,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+            style: TextStyle(
+              color: _textColor,
+              fontSize: 11,
+              fontWeight: FontWeight.w700,
+            ),
+          ),
+        ],
+      ),
+    );
+    return tooltip == null ? chip : Tooltip(message: tooltip, child: chip);
   }
 
   Widget _buildNavigationGuidance() {
@@ -1482,6 +1614,7 @@ Future<void> _placerMarqueurs() async {
     _ambienceTimer?.cancel();
     _avatarTimer?.cancel();
     _stationPulseTimer?.cancel();
+    _clockTimer?.cancel();
     _navSubscription?.cancel();
     _navService.stopNavigation();
     _panelController.dispose();
