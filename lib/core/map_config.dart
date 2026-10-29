@@ -1,13 +1,10 @@
-import 'package:flutter/services.dart' show rootBundle;
-
 class MapConfig {
-  static const String _assetEnv = 'assets/env/.env';
-  static const String _envKey = String.fromEnvironment(
+  /// Client-side MapTiler token. Restrict it by application and quota.
+  /// Supply locally with --dart-define=MAPTILER_API_KEY=...
+  static const String _mapTilerKey = String.fromEnvironment(
     'MAPTILER_API_KEY',
     defaultValue: '',
   );
-
-  static String _mapTilerKey = '';
 
   static String get mapTilerKey => _mapTilerKey;
 
@@ -24,37 +21,10 @@ class MapConfig {
       'https://api.maptiler.com/maps/satellite/style.json?key=$_mapTilerKey';
 
   static String get styleUrlAuto {
-    final h = DateTime.now().hour;
-    if (h >= 6 && h < 18) return styleUrlHybrid;
-    return styleUrlDark;
+    final hour = DateTime.now().hour;
+    return hour >= 6 && hour < 18 ? styleUrlHybrid : styleUrlDark;
   }
 
   static const String defaultCenter = '5.3600,-4.0083';
   static const double defaultZoom = 13;
-
-  static Future<void> init() async {
-    _mapTilerKey = _envKey;
-    if (_mapTilerKey.isNotEmpty) return;
-
-    try {
-      final content = await rootBundle.loadString(_assetEnv);
-      for (final raw in content.split('\n')) {
-        final line = raw.trim();
-        if (line.startsWith('MAPTILER_API_KEY') && line.contains('=')) {
-          final value = line.split('=').skip(1).join('=').trim();
-          final clean = value.length >= 2 &&
-                  ((value.startsWith("'") && value.endsWith("'")) ||
-                      (value.startsWith('"') && value.endsWith('"')))
-              ? value.substring(1, value.length - 1)
-              : value;
-          if (clean.isNotEmpty) {
-            _mapTilerKey = clean;
-            return;
-          }
-        }
-      }
-    } catch (_) {
-      // asset absent ou non renseigné
-    }
-  }
 }

@@ -1,9 +1,6 @@
-import 'dart:convert';
-
 import 'package:flutter/foundation.dart';
-import 'package:http/http.dart' as http;
+import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../config/openweather_config.dart';
 import '../models/conditions_trafic.dart';
 import '../models/weather_snapshot.dart';
 
@@ -14,9 +11,6 @@ import '../models/weather_snapshot.dart';
 class WeatherService {
   WeatherService._();
   static final WeatherService instance = WeatherService._();
-
-  static const String _baseUrl =
-      'https://api.openweathermap.org/data/2.5/weather';
 
   /// Coordonnées par défaut : centre d'Abidjan (Plateau / Adjamé).
   static const double defaultLat = 5.3600;
@@ -57,43 +51,18 @@ class WeatherService {
       }
     }
 
-    final apiKey = await OpenWeatherConfig.apiKey;
-    if (apiKey.isEmpty) {
-      _lastError =
-          'Clé OpenWeatherMap manquante (OPENWEATHER_API_KEY dans .env.dev)';
-      debugPrint('⚠️ WeatherService: $_lastError');
-      return null;
-    }
-
-    final uri = Uri.parse(_baseUrl).replace(queryParameters: {
-      'lat': queryLat.toStringAsFixed(5),
-      'lon': queryLon.toStringAsFixed(5),
-      'appid': apiKey,
-      'units': 'metric',
-      'lang': 'fr',
-    });
-
     try {
-      final response = await http.get(uri).timeout(const Duration(seconds: 12));
-
-      if (response.statusCode == 401) {
-        _lastError = 'Clé OpenWeatherMap invalide (401)';
-        debugPrint('⚠️ WeatherService: $_lastError');
-        return null;
+      final response = await Supabase.instance.client.functions
+          .invoke(
+            'weather-proxy',
+            body: {'lat': queryLat, 'lon': queryLon},
+          )
+          .timeout(const Duration(seconds: 12));
+      if (response.data is! Map) {
+        _lastError = 'Réponse météo invalide.';
+        return _cache;
       }
-      if (response.statusCode == 429) {
-        _lastError = 'Quota OpenWeatherMap dépassé (429)';
-        debugPrint('⚠️ WeatherService: $_lastError');
-        return _cache; // meilleur effort
-      }
-      if (response.statusCode != 200) {
-        _lastError =
-            'Erreur météo HTTP ${response.statusCode}: ${response.body}';
-        debugPrint('⚠️ WeatherService: $_lastError');
-        return null;
-      }
-
-      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      final json = Map<String, dynamic>.from(response.data as Map);
       final snapshot = WeatherSnapshot.fromOpenWeatherJson(
         json,
         lat: queryLat,
@@ -111,9 +80,16 @@ class WeatherService {
       );
 
       return snapshot;
-    } catch (e, st) {
-      _lastError = 'Impossible de joindre OpenWeatherMap: $e';
-      debugPrint('⚠️ WeatherService: $_lastError\n$st');
+    } catch (error) {
+      final details = error.toString().toLowerCase();
+      if (details.contains('429') || details.contains('rate_limited')) {
+        _lastError = 'Limite météo atteinte. Réessaie plus tard.';
+      } else if (details.contains('weather_provider_key_invalid')) {
+        _lastError = 'Le service météo est mal configuré côté serveur.';
+      } else {
+        _lastError = 'Impossible de joindre le service météo.';
+      }
+      debugPrint('Weather proxy failed (${error.runtimeType}).');
       return _cache;
     }
   }

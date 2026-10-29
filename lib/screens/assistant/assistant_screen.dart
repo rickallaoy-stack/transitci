@@ -3,7 +3,6 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_theme.dart';
-import '../../config/gemini_config.dart';
 import '../../services/gemini_service.dart';
 import '../../services/guide_service.dart';
 import '../../services/assistant_settings_service.dart';
@@ -27,9 +26,8 @@ class _Message {
 }
 
 class _AssistantSettingsDraft {
-  const _AssistantSettingsDraft({required this.apiKey, required this.settings});
+  const _AssistantSettingsDraft({required this.settings});
 
-  final String apiKey;
   final AssistantSettings settings;
 }
 
@@ -164,10 +162,8 @@ class _AssistantScreenState extends State<AssistantScreen> {
 
   Future<void> _ouvrirReglages() async {
     final initialSettings = await AssistantSettingsService.load();
-    final keyController = TextEditingController(text: await GeminiConfig.apiKey);
     final modelController = TextEditingController(text: initialSettings.model);
     if (!mounted) {
-      keyController.dispose();
       modelController.dispose();
       return;
     }
@@ -187,24 +183,12 @@ class _AssistantScreenState extends State<AssistantScreen> {
                 mainAxisSize: MainAxisSize.min,
                 crossAxisAlignment: CrossAxisAlignment.start,
                 children: [
-                  const Text('Clé API Gemini', style: TextStyle(fontWeight: FontWeight.w600)),
-                  const SizedBox(height: 6),
-                  TextField(
-                    controller: keyController,
-                    obscureText: true,
-                    decoration: const InputDecoration(
-                      hintText: 'AIza...',
-                      prefixIcon: Icon(Icons.key),
-                      helperText: 'Enregistrée uniquement sur cet appareil.',
-                    ),
-                  ),
-                  const SizedBox(height: 16),
                   const Text('Modèle Gemini'),
                   TextField(
                     controller: modelController,
                     decoration: const InputDecoration(
                       hintText: 'gemini-flash-latest',
-                      helperText: 'Nom du modèle accessible avec ta clé.',
+                      helperText: 'Nom du modèle disponible côté serveur.',
                     ),
                   ),
                   const SizedBox(height: 12),
@@ -267,7 +251,6 @@ class _AssistantScreenState extends State<AssistantScreen> {
               onPressed: () => Navigator.pop(
                 dialogContext,
                 _AssistantSettingsDraft(
-                  apiKey: keyController.text.trim(),
                   settings: AssistantSettings(
                     model: modelController.text.trim().isEmpty
                         ? 'gemini-flash-latest'
@@ -286,11 +269,6 @@ class _AssistantScreenState extends State<AssistantScreen> {
       ),
     );
     if (result != null) {
-      if (result.apiKey.isEmpty) {
-        await GeminiConfig.clearApiKey();
-      } else {
-        await GeminiConfig.setApiKey(result.apiKey);
-      }
       await AssistantSettingsService.save(result.settings);
       final ok = await GeminiService.init();
       if (!mounted) return;
@@ -298,12 +276,11 @@ class _AssistantScreenState extends State<AssistantScreen> {
       if (mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text(ok
-              ? 'Paramètres enregistrés. Le modèle sera vérifié au prochain message.'
-              : 'Paramètres enregistrés. TransitBot utilisera les réponses hors ligne.'),
+              ? 'Préférences enregistrées. La clé IA reste côté serveur.'
+              : 'Préférences enregistrées. Réessaie après reconnexion.'),
         ));
       }
     }
-    keyController.dispose();
     modelController.dispose();
   }
 
@@ -331,8 +308,6 @@ class _AssistantScreenState extends State<AssistantScreen> {
       body: SafeArea(
       child: Column(children: [
         // API-key warning banner
-        if (!_isConfigured) _ApiBanner(onConfigure: _ouvrirReglages),
-
          // Message list
          Flexible(
            fit: FlexFit.loose,
@@ -421,7 +396,7 @@ class _AssistantScreenState extends State<AssistantScreen> {
             style: TextStyle(fontSize: 16, fontWeight: FontWeight.w700),
           ),
           Text(
-            _isConfigured ? 'Gemini prêt' : 'Mode hors ligne',
+            _isConfigured ? 'TransitBot prêt' : 'Service indisponible',
             style: TextStyle(
               fontSize: 12,
               color: _isConfigured ? const Color(0xFF34A853) : Colors.orange,
@@ -711,30 +686,6 @@ class _SuggestionRow extends StatelessWidget {
         ),
         const SizedBox(height: 8),
       ],
-    );
-  }
-}
-
-// ─────────────────────────────────────────────
-//  API key warning banner
-// ─────────────────────────────────────────────
-
-class _ApiBanner extends StatelessWidget {
-  const _ApiBanner({required this.onConfigure});
-  final VoidCallback onConfigure;
-
-  @override
-  Widget build(BuildContext context) {
-    return Container(
-      width: double.infinity,
-      color: AppTheme.warning.withValues(alpha: 0.12),
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 8),
-      child: Row(children: [
-        const Icon(Icons.info_outline, size: 16, color: AppTheme.warning),
-        const SizedBox(width: 8),
-        const Expanded(child: Text('Clé API Gemini non configurée.', style: TextStyle(fontSize: 12))),
-        TextButton(onPressed: onConfigure, child: const Text('Configurer')),
-      ]),
     );
   }
 }

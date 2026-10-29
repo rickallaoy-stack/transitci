@@ -35,9 +35,14 @@ build/
 
 # Local env (do not commit)
 .env
+.env.*
 .env.dev
 .env.local
 *.env
+!.env.example
+!.env.dev.example
 lib/config/.env.dart
 assets/env/.env
 !.env.dev.example
+supabase/.env
+supabase/functions/.env

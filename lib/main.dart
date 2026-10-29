@@ -5,7 +5,6 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import 'app_theme.dart';
 import 'config/supabase_config.dart';
-import 'core/map_config.dart';
 import 'services/arret_service.dart';
 import 'screens/chauffeur/chauffeur_navigation.dart';
 import 'screens/assistant/assistant_screen.dart';
@@ -20,16 +19,14 @@ Future<void> main() async {
 
   debugPrint('🚀 App démarrage...');
   debugPrint('Supabase URL: ${SupabaseConfig.url}');
-  debugPrint('Supabase key présente: ${SupabaseConfig.anonKey.isNotEmpty}');
+  debugPrint('Supabase key présente: ${SupabaseConfig.publishableKey.isNotEmpty}');
 
   await Supabase.initialize(
     url: SupabaseConfig.url,
-    publishableKey: SupabaseConfig.anonKey,
+    publishableKey: SupabaseConfig.publishableKey,
   );
 
   debugPrint('✅ Supabase OK');
-
-  await MapConfig.init();
 
   // Chargement des arrêts (44 gares) + walking edges en ARRIÈRE-PLAN, une seule
   // fois. Non bloquant : l'UI démarre immédiatement et le routing enrichit les
