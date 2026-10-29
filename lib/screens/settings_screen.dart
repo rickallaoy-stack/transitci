@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import '../services/settings_service.dart';
+import '../core/theme/explorer_theme.dart';
 import '../app_theme.dart';
 import 'tutorial_screen.dart';
 
@@ -13,6 +14,7 @@ class SettingsScreen extends StatefulWidget {
 
 class _SettingsScreenState extends State<SettingsScreen> {
   bool _autoTheme = false;
+  ExplorerGraphicsQuality _graphicsQuality = ExplorerGraphicsQuality.auto;
 
   @override
   void initState() {
@@ -22,7 +24,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _loadSettings() async {
     final auto = await SettingsService.getAutoTheme();
-    setState(() => _autoTheme = auto);
+    final quality = await SettingsService.getExplorerGraphicsQuality();
+    if (!mounted) return;
+    setState(() {
+      _autoTheme = auto;
+      _graphicsQuality = quality;
+    });
   }
 
   bool get _isNight {
@@ -60,6 +67,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
                       setState(() => _autoTheme = val);
                     },
                   ),
+                  _buildQualityControl(),
                 ]),
 
                 const SizedBox(height: 8),
@@ -110,6 +118,67 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ]),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildQualityControl() {
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: ExplorerTheme.lagoon.withValues(alpha: 0.14),
+              borderRadius: BorderRadius.circular(ExplorerTheme.radiusSmall),
+            ),
+            child: const Icon(
+              Icons.tune_rounded,
+              color: ExplorerTheme.lagoonDeep,
+              size: 18,
+            ),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Qualité graphique',
+                  style: TextStyle(
+                    color: _textColor,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
+                Text(
+                  _graphicsQuality.description,
+                  style: TextStyle(color: _subTextColor, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          DropdownButton<ExplorerGraphicsQuality>(
+            value: _graphicsQuality,
+            underline: const SizedBox.shrink(),
+            borderRadius: BorderRadius.circular(ExplorerTheme.radiusSmall),
+            items: ExplorerGraphicsQuality.values
+                .map((quality) => DropdownMenuItem(
+                      value: quality,
+                      child: Text(quality.label),
+                    ))
+                .toList(),
+            onChanged: (quality) async {
+              if (quality == null) return;
+              HapticFeedback.selectionClick();
+              await SettingsService.setExplorerGraphicsQuality(quality);
+              if (mounted) setState(() => _graphicsQuality = quality);
+            },
           ),
         ],
       ),

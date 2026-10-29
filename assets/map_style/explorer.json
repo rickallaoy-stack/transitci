@@ -1,0 +1,131 @@
+{
+  "version": 8,
+  "name": "TransitCI Explorer",
+  "glyphs": "https://api.maptiler.com/fonts/{fontstack}/{range}.pbf?key={{MAPTILER_API_KEY}}",
+  "sources": {
+    "openmaptiles": {
+      "type": "vector",
+      "url": "https://api.maptiler.com/tiles/v3-openmaptiles/tiles.json?key={{MAPTILER_API_KEY}}",
+      "attribution": "© MapTiler © OpenStreetMap contributors"
+    }
+  },
+  "layers": [
+    {
+      "id": "explorer-background",
+      "type": "background",
+      "paint": { "background-color": "{{MAP_BACKGROUND}}" }
+    },
+    {
+      "id": "explorer-land",
+      "type": "fill",
+      "source": "openmaptiles",
+      "source-layer": "landcover",
+      "paint": { "fill-color": "{{MAP_LAND}}", "fill-opacity": 0.82 }
+    },
+    {
+      "id": "explorer-landuse",
+      "type": "fill",
+      "source": "openmaptiles",
+      "source-layer": "landuse",
+      "paint": { "fill-color": "{{MAP_LANDUSE}}", "fill-opacity": 0.72 }
+    },
+    {
+      "id": "explorer-green-spaces",
+      "type": "fill",
+      "source": "openmaptiles",
+      "source-layer": "landuse",
+      "filter": ["in", "class", "park", "garden", "grass"],
+      "paint": { "fill-color": "{{MAP_VEGETATION}}", "fill-opacity": 0.9 }
+    },
+    {
+      "id": "explorer-water",
+      "type": "fill",
+      "source": "openmaptiles",
+      "source-layer": "water",
+      "paint": { "fill-color": "{{MAP_WATER}}" }
+    },
+    {
+      "id": "explorer-waterway",
+      "type": "line",
+      "source": "openmaptiles",
+      "source-layer": "waterway",
+      "paint": {
+        "line-color": "{{MAP_WATERWAY}}",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.4, 15, 2.2]
+      }
+    },
+    {
+      "id": "explorer-buildings-3d",
+      "type": "fill-extrusion",
+      "source": "openmaptiles",
+      "source-layer": "building",
+      "minzoom": 15,
+      "paint": {
+        "fill-extrusion-color": "{{MAP_BUILDING}}",
+        "fill-extrusion-height": [
+          "interpolate", ["linear"], ["zoom"],
+          15, 0,
+          16, ["min", ["coalesce", ["to-number", ["get", "render_height"]], 8], 14]
+        ],
+        "fill-extrusion-base": 0,
+        "fill-extrusion-opacity": 0.78
+      }
+    },
+    {
+      "id": "explorer-roads-casing",
+      "type": "line",
+      "source": "openmaptiles",
+      "source-layer": "transportation",
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": {
+        "line-color": "{{MAP_ROAD_CASING}}",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 7, 1.2, 13, 4.5, 17, 11]
+      }
+    },
+    {
+      "id": "explorer-roads",
+      "type": "line",
+      "source": "openmaptiles",
+      "source-layer": "transportation",
+      "layout": { "line-cap": "round", "line-join": "round" },
+      "paint": {
+        "line-color": "{{MAP_ROAD}}",
+        "line-width": ["interpolate", ["linear"], ["zoom"], 7, 0.7, 13, 2.6, 17, 7]
+      }
+    },
+    {
+      "id": "explorer-place-labels",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "place",
+      "filter": ["has", "name"],
+      "layout": {
+        "text-field": ["coalesce", ["get", "name:fr"], ["get", "name"]],
+        "text-font": ["Open Sans Regular"],
+        "text-size": ["interpolate", ["linear"], ["zoom"], 7, 10, 13, 13, 17, 16],
+        "text-max-width": 8,
+        "text-allow-overlap": false
+      },
+      "paint": {
+        "text-color": "{{MAP_LABEL}}",
+        "text-halo-color": "{{MAP_HALO}}",
+        "text-halo-width": 1.5
+      }
+    },
+    {
+      "id": "explorer-water-labels",
+      "type": "symbol",
+      "source": "openmaptiles",
+      "source-layer": "water_name",
+      "filter": ["has", "name"],
+      "layout": {
+        "text-field": ["coalesce", ["get", "name:fr"], ["get", "name"]],
+        "text-font": ["Open Sans Regular"],
+        "text-size": 11,
+        "text-max-width": 7,
+        "text-allow-overlap": false
+      },
+      "paint": { "text-color": "{{MAP_LABEL}}", "text-halo-color": "{{MAP_HALO}}", "text-halo-width": 1.3 }
+    }
+  ]
+}

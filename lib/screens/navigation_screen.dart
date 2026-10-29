@@ -6,6 +6,7 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:http/http.dart' as http;
 import '../core/map_annotation_manager.dart';
 import '../core/map_config.dart';
+import '../core/theme/explorer_theme.dart';
 import '../services/location_service.dart';
 import '../services/navigation_service.dart';
 import '../services/guide_service.dart';
@@ -50,6 +51,10 @@ class _NavigationScreenState extends State<NavigationScreen>
   bool _isNight = false;
   bool _panelExpanded = false;
   bool _isDisposed = false;
+  String? _mapStyleString;
+  ExplorerAmbience _mapAmbience = ExplorerAmbience.day;
+  ExplorerGraphicsQuality _graphicsQuality = ExplorerGraphicsQuality.auto;
+  Timer? _ambienceTimer;
 
   int _segmentActif = 0;
 
@@ -143,17 +148,65 @@ class _NavigationScreenState extends State<NavigationScreen>
 
   Future<void> _loadSettings() async {
     var auto = false;
+    var quality = ExplorerGraphicsQuality.auto;
     try {
       auto = await SettingsService.getAutoTheme();
+      quality = await SettingsService.getExplorerGraphicsQuality();
     } catch (_) {
       // réglage illisible : thème jour par défaut
+    }
+    final ambience = ExplorerTheme.ambienceAt(DateTime.now());
+    String mapStyle;
+    try {
+      mapStyle = await MapConfig.loadExplorerStyle(ambience);
+    } catch (_) {
+      mapStyle = MapConfig.styleUrlAuto;
     }
     if (!mounted) return;
     final h = DateTime.now().hour;
     setState(() {
       _isNight = auto && (h >= 19 || h < 6);
+      _graphicsQuality = quality;
+      _mapAmbience = ambience;
+      _mapStyleString = mapStyle;
       _settingsLoaded = true;
     });
+    if (_animationsAllowed) {
+      _pulseController.repeat(reverse: true);
+    } else {
+      _pulseController.stop();
+    }
+    _ambienceTimer = Timer.periodic(
+      ExplorerTheme.ambientCheckInterval,
+      (_) => _refreshMapAmbience(),
+    );
+  }
+
+  bool get _animationsAllowed {
+    if (_graphicsQuality == ExplorerGraphicsQuality.economical) return false;
+    if (_graphicsQuality == ExplorerGraphicsQuality.high) return true;
+    final reduceMotion = WidgetsBinding
+        .instance.platformDispatcher.accessibilityFeatures.disableAnimations;
+    return !reduceMotion;
+  }
+
+  Future<void> _refreshMapAmbience() async {
+    final ambience = ExplorerTheme.ambienceAt(DateTime.now());
+    if (ambience == _mapAmbience || !mounted) return;
+    try {
+      final style = await MapConfig.loadExplorerStyle(ambience);
+      if (!mounted || _isDisposed) return;
+      final controller = _mapController;
+      setState(() {
+        _mapAmbience = ambience;
+        _mapStyleString = style;
+      });
+      if (controller != null) {
+        await controller.setStyle(style);
+      }
+    } catch (_) {
+      // Keep the rendered style if the local style asset cannot be read.
+    }
   }
 
   Future<void> _initialiserNavigation() async {
@@ -553,7 +606,7 @@ Future<void> _placerMarqueurs() async {
               tilt: 52,
               bearing: -12,
             ),
-            styleString: _isNight ? MapConfig.styleUrlDark : MapConfig.styleUrl,
+            styleString: _mapStyleString ?? MapConfig.styleUrlAuto,
             onMapCreated: (controller) {
               _mapController = controller;
               _annotationManager = MapAnnotationManager(controller);
@@ -1237,6 +1290,7 @@ Future<void> _placerMarqueurs() async {
   @override
   void dispose() {
     _isDisposed = true;
+    _ambienceTimer?.cancel();
     _navSubscription?.cancel();
     _navService.stopNavigation();
     _panelController.dispose();

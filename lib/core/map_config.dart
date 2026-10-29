@@ -1,3 +1,6 @@
+import 'package:flutter/services.dart';
+import 'theme/explorer_theme.dart';
+
 class MapConfig {
   /// Client-side MapTiler token. Restrict it by application and quota.
   /// Supply locally with --dart-define=MAPTILER_API_KEY=...
@@ -23,6 +26,31 @@ class MapConfig {
   static String get styleUrlAuto {
     final hour = DateTime.now().hour;
     return hour >= 6 && hour < 18 ? styleUrlHybrid : styleUrlDark;
+  }
+
+  static Future<String> loadExplorerStyle(ExplorerAmbience ambience) async {
+    final palette = ExplorerTheme.paletteFor(ambience);
+    final style = await rootBundle.loadString('assets/map_style/explorer.json');
+    final replacements = <String, String>{
+      '{{MAPTILER_API_KEY}}': Uri.encodeQueryComponent(_mapTilerKey),
+      '{{MAP_BACKGROUND}}': palette.background,
+      '{{MAP_LAND}}': palette.land,
+      '{{MAP_LANDUSE}}': palette.landUse,
+      '{{MAP_VEGETATION}}': palette.vegetation,
+      '{{MAP_WATER}}': palette.water,
+      '{{MAP_WATERWAY}}': palette.waterway,
+      '{{MAP_ROAD_CASING}}': palette.roadCasing,
+      '{{MAP_ROAD}}': palette.road,
+      '{{MAP_BUILDING}}': palette.building,
+      '{{MAP_LABEL}}': palette.label,
+      '{{MAP_HALO}}': palette.halo,
+    };
+
+    var resolvedStyle = style;
+    for (final entry in replacements.entries) {
+      resolvedStyle = resolvedStyle.replaceAll(entry.key, entry.value);
+    }
+    return resolvedStyle;
   }
 
   static const String defaultCenter = '5.3600,-4.0083';
