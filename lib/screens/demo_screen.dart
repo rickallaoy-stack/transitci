@@ -28,7 +28,7 @@ class _DemoScreenState extends State<DemoScreen> with TickerProviderStateMixin {
   int _selectedTrajet = 0;
   late final List<Trajet> _trajetsDemo = _buildTrajetsDemo();
 
-  bool _autoTheme = false;
+  bool _nightMode = false;
 
   @override
   void initState() {
@@ -46,14 +46,12 @@ class _DemoScreenState extends State<DemoScreen> with TickerProviderStateMixin {
   }
 
   Future<void> _loadSettings() async {
-    final auto = await SettingsService.getAutoTheme();
-    if (mounted) setState(() => _autoTheme = auto);
+    final nightMode = await SettingsService.getNightMode();
+    if (mounted) setState(() => _nightMode = nightMode);
   }
 
   bool get _isNight {
-    if (!_autoTheme) return false;
-    final h = DateTime.now().hour;
-    return h >= 19 || h < 6;
+    return _nightMode;
   }
 
   Color get _bgColor => _isNight ? AppTheme.darkBg : const Color(0xFFF8F8F8);

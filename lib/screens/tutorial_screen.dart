@@ -17,7 +17,7 @@ class _TutorialScreenState extends State<TutorialScreen>
     with TickerProviderStateMixin {
   final PageController _pageController = PageController();
   int _currentPage = 0;
-  bool _autoTheme = false;
+  bool _nightMode = false;
 
   late AnimationController _entryController;
   late AnimationController _floatController;
@@ -92,7 +92,7 @@ class _TutorialScreenState extends State<TutorialScreen>
       astuces: [
         'Itinéraire pédestre',
         'Marqueurs de départ et arrivée',
-        'Mode nuit automatique',
+        'Choisis le mode jour ou nuit',
       ],
     ),
   ];
@@ -131,14 +131,12 @@ class _TutorialScreenState extends State<TutorialScreen>
   }
 
   Future<void> _loadSettings() async {
-    final auto = await SettingsService.getAutoTheme();
-    setState(() => _autoTheme = auto);
+    final nightMode = await SettingsService.getNightMode();
+    if (mounted) setState(() => _nightMode = nightMode);
   }
 
   bool get _isNight {
-    if (!_autoTheme) return false;
-    final h = DateTime.now().hour;
-    return h >= 19 || h < 6;
+    return _nightMode;
   }
 
   Color get _bgColor => _isNight ? AppTheme.darkBg : const Color(0xFFF8F8F8);
@@ -733,7 +731,7 @@ class _NavPainter extends CustomPainter {
 
     paint.style = PaintingStyle.stroke;
     paint.strokeWidth = 12;
-    paint.color = _isNight ? AppTheme.darkStroke : Colors.white.withValues(alpha: 0.3);
+    paint.color = Colors.white.withValues(alpha: 0.3);
     paint.strokeCap = StrokeCap.round;
     canvas.drawPath(path, paint);
 
@@ -759,11 +757,6 @@ class _NavPainter extends CustomPainter {
     paint.color = Colors.white;
     canvas.drawCircle(
         Offset(cx + 60, size.height * 0.2), 6, paint);
-  }
-
-  bool get _isNight {
-    final h = DateTime.now().hour;
-    return h >= 19 || h < 6;
   }
 
   @override

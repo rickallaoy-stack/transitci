@@ -1,20 +1,18 @@
 import 'package:flutter/material.dart';
 
-import '../../services/settings_service.dart';
-
 class HomeHeader extends StatelessWidget {
   const HomeHeader({
     super.key,
-    required this.autoTheme,
+    required this.isNightMode,
     required this.isLoading,
     required this.isNight,
-    required this.onAutoThemeChanged,
+    required this.onNightModeChanged,
   });
 
-  final bool autoTheme;
+  final bool isNightMode;
   final bool isLoading;
   final bool isNight;
-  final ValueChanged<bool> onAutoThemeChanged;
+  final ValueChanged<bool> onNightModeChanged;
 
   @override
   Widget build(BuildContext context) {
@@ -54,58 +52,75 @@ class HomeHeader extends StatelessWidget {
         const Spacer(),
         _GpsIndicator(isNight: isNight),
 const SizedBox(width: 8),
-      _AutoThemeButton(
-        autoTheme: autoTheme,
+      _NightModeButton(
+        isNightMode: isNightMode,
         isNight: isNight,
-        onChanged: onAutoThemeChanged,
+        onChanged: onNightModeChanged,
       ),
     ],
     );
   }
 }
 
-class _AutoThemeButton extends StatelessWidget {
-  const _AutoThemeButton({
-    required this.autoTheme,
+class _NightModeButton extends StatelessWidget {
+  const _NightModeButton({
+    required this.isNightMode,
     required this.isNight,
     required this.onChanged,
   });
 
-  final bool autoTheme;
+  final bool isNightMode;
   final bool isNight;
   final ValueChanged<bool> onChanged;
 
   @override
   Widget build(BuildContext context) {
-    final pillBg = autoTheme
-        ? const Color.fromRGBO(255, 107, 43, 0.2)
+    final pillBg = isNightMode
+        ? const Color.fromRGBO(24, 175, 192, 0.2)
         : (isNight
             ? const Color.fromRGBO(255, 255, 255, 0.15)
             : Colors.grey.shade200);
-    final pillBorder = autoTheme
-        ? const Color(0xFFFF6B2B)
+    final pillBorder = isNightMode
+        ? const Color(0xFF18AFC0)
         : (isNight ? Colors.white24 : Colors.grey.shade300);
 
     return GestureDetector(
       onTap: () async {
-        final newValue = !autoTheme;
-        await SettingsService.setAutoTheme(newValue);
+        final newValue = !isNightMode;
         onChanged(newValue);
       },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 300),
-        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-        decoration: BoxDecoration(
-          color: pillBg,
-          borderRadius: BorderRadius.circular(20),
-          border: Border.all(color: pillBorder),
-        ),
-        child: Icon(
-          autoTheme ? Icons.brightness_auto : Icons.wb_sunny,
-          size: 14,
-          color: autoTheme
-              ? const Color(0xFFFF6B2B)
-              : (isNight ? Colors.white54 : Colors.grey.shade700),
+      child: Tooltip(
+        message: isNightMode ? 'Passer au mode jour' : 'Passer au mode nuit',
+        child: AnimatedContainer(
+          duration: const Duration(milliseconds: 300),
+          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+          decoration: BoxDecoration(
+            color: pillBg,
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: pillBorder),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isNightMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                size: 18,
+                color: isNightMode
+                    ? const Color(0xFF18AFC0)
+                    : (isNight ? Colors.white70 : Colors.grey.shade700),
+              ),
+              const SizedBox(width: 5),
+              Text(
+                isNightMode ? 'Jour' : 'Nuit',
+                style: TextStyle(
+                  color: isNight ? Colors.white : const Color(0xFF16343B),
+                  fontSize: 12,
+                  fontWeight: FontWeight.w700,
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );

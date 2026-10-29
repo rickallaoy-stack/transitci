@@ -13,7 +13,7 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _autoTheme = false;
+  bool _nightMode = false;
   ExplorerGraphicsQuality _graphicsQuality = ExplorerGraphicsQuality.auto;
 
   @override
@@ -23,19 +23,17 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _loadSettings() async {
-    final auto = await SettingsService.getAutoTheme();
+    final auto = await SettingsService.getNightMode();
     final quality = await SettingsService.getExplorerGraphicsQuality();
     if (!mounted) return;
     setState(() {
-      _autoTheme = auto;
+      _nightMode = auto;
       _graphicsQuality = quality;
     });
   }
 
   bool get _isNight {
-    if (!_autoTheme) return false;
-    final h = DateTime.now().hour;
-    return h >= 19 || h < 6;
+    return _nightMode;
   }
 
   Color get _bgColor => _isNight ? AppTheme.darkBg : const Color(0xFFF5F5F5);
@@ -56,15 +54,15 @@ class _SettingsScreenState extends State<SettingsScreen> {
               children: [
                 _buildSection('Apparence', [
                   _buildToggle(
-                    icon: Icons.brightness_auto,
-                    titre: 'Thème automatique',
-                    description: 'Passe en mode nuit entre 19h et 6h',
-                    valeur: _autoTheme,
+                    icon: _nightMode ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
+                    titre: 'Mode nuit',
+                    description: _nightMode ? 'Activé · appuie pour passer au jour' : 'Désactivé · appuie pour passer à la nuit',
+                    valeur: _nightMode,
                     couleur: const Color(0xFFFF6B2B),
                     onChanged: (val) async {
                       HapticFeedback.lightImpact();
-                      await SettingsService.setAutoTheme(val);
-                      setState(() => _autoTheme = val);
+                      await SettingsService.setNightMode(val);
+                      setState(() => _nightMode = val);
                     },
                   ),
                   _buildQualityControl(),

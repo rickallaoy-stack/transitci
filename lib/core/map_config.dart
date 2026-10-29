@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/services.dart';
 import 'theme/explorer_theme.dart';
 
@@ -23,12 +25,10 @@ class MapConfig {
   static String get styleUrlSatellite =>
       'https://api.maptiler.com/maps/satellite/style.json?key=$_mapTilerKey';
 
-  static String get styleUrlAuto {
-    final hour = DateTime.now().hour;
-    return hour >= 6 && hour < 18 ? styleUrlHybrid : styleUrlDark;
-  }
-
-  static Future<String> loadExplorerStyle(ExplorerAmbience ambience) async {
+  static Future<String> loadExplorerStyle(
+    ExplorerAmbience ambience, {
+    bool includeBuildings = true,
+  }) async {
     final palette = ExplorerTheme.paletteFor(ambience);
     final style = await rootBundle.loadString('assets/map_style/explorer.json');
     final replacements = <String, String>{
@@ -50,7 +50,13 @@ class MapConfig {
     for (final entry in replacements.entries) {
       resolvedStyle = resolvedStyle.replaceAll(entry.key, entry.value);
     }
-    return resolvedStyle;
+    final styleJson = jsonDecode(resolvedStyle) as Map<String, dynamic>;
+    if (!includeBuildings) {
+      (styleJson['layers'] as List).removeWhere(
+        (layer) => layer is Map && layer['id'] == 'explorer-buildings-3d',
+      );
+    }
+    return jsonEncode(styleJson);
   }
 
   static const String defaultCenter = '5.3600,-4.0083';

@@ -40,7 +40,7 @@ class ResultsScreen extends StatefulWidget {
 class _ResultsScreenState extends State<ResultsScreen>
     with TickerProviderStateMixin {
   Priorite _priorite = Priorite.equilibre;
-  bool _autoTheme = false;
+  bool _nightMode = false;
   late List<Trajet> _options;
   YangoEstimate? _yangoEstimate;
 
@@ -92,15 +92,13 @@ class _ResultsScreenState extends State<ResultsScreen>
   }
 
   Future<void> _loadSettings() async {
-    final auto = await SettingsService.getAutoTheme();
+    final nightMode = await SettingsService.getNightMode();
     if (!mounted) return;
-    setState(() => _autoTheme = auto);
+    setState(() => _nightMode = nightMode);
   }
 
   bool get _isNight {
-    if (!_autoTheme) return false;
-    final h = DateTime.now().hour;
-    return h >= 19 || h < 6;
+    return _nightMode;
   }
 
   Color get _bgColor => _isNight ? AppTheme.darkBg : const Color(0xFFF5F5F5);

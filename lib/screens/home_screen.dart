@@ -26,6 +26,7 @@ import '../models/ligne.dart';
 import '../models/conditions_trafic.dart';
 import '../app_theme.dart';
 import '../core/map_config.dart';
+import '../core/theme/explorer_theme.dart';
 import '../widgets/ai_guide_overlay.dart';
 import 'results_screen.dart';
 
@@ -63,7 +64,8 @@ class _HomeScreenState extends State<HomeScreen>
   String? _destNom;
   bool _isLoading = true;
   bool _isSearching = false;
-  bool _autoTheme = false;
+  bool _nightMode = false;
+  String? _mapStyleString;
   String? _errorMessage;
   bool _mapReady = false;
   Timer? _loadingTimeout;
@@ -110,9 +112,7 @@ class _HomeScreenState extends State<HomeScreen>
 
   // ── Getters ─────────────────────────────────────────────────────
   bool get _isNight {
-    if (!_autoTheme) return false;
-    final h = DateTime.now().hour;
-    return h >= 19 || h < 6;
+    return _nightMode;
   }
 
   bool get _canSearch =>
@@ -157,9 +157,43 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _loadSettings() async {
-    final auto = await SettingsService.getAutoTheme();
+    final nightMode = await SettingsService.getNightMode();
+    String style;
+    try {
+      style = await MapConfig.loadExplorerStyle(
+        nightMode ? ExplorerAmbience.night : ExplorerAmbience.day,
+        includeBuildings: _is3DMode,
+      );
+    } catch (_) {
+      style = nightMode ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
+    }
     if (!mounted) return;
-    setState(() => _autoTheme = auto);
+    setState(() {
+      _nightMode = nightMode;
+      _mapStyleString = style;
+    });
+    final controller = _mapController;
+    if (controller != null) await controller.setStyle(style);
+  }
+
+  Future<void> _setNightMode(bool value) async {
+    await SettingsService.setNightMode(value);
+    String style;
+    try {
+      style = await MapConfig.loadExplorerStyle(
+        value ? ExplorerAmbience.night : ExplorerAmbience.day,
+        includeBuildings: _is3DMode,
+      );
+    } catch (_) {
+      style = value ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
+    }
+    if (!mounted) return;
+    setState(() {
+      _nightMode = value;
+      _mapStyleString = style;
+    });
+    final controller = _mapController;
+    if (controller != null) await controller.setStyle(style);
   }
 
   Future<void> _preloadIcons() async {
@@ -210,13 +244,12 @@ class _HomeScreenState extends State<HomeScreen>
       setState(() => _styleLoaded = true);
 
       if (_is3DMode) {
-        await _add3DBuildings();
         final pos = await _mapController?.queryCameraPosition();
         if (pos != null) {
           _mapController?.animateCamera(CameraUpdate.newCameraPosition(
             CameraPosition(
               target: pos.target,
-              zoom: pos.zoom,
+              zoom: pos.zoom < 15 ? 15 : pos.zoom,
               tilt: 50,
               bearing: 20,
             ),
@@ -693,9 +726,7 @@ if (_lastPositionUpdate != null &&
           Positioned.fill(
             child: HomeMapView(
               initialCameraPosition: _defaultPosition,
-               styleString: _is3DMode
-                  ? MapConfig.styleUrlHybrid
-                  : MapConfig.styleUrlAuto,
+              styleString: _mapStyleString ?? MapConfig.styleUrlHybrid,
               onMapCreated: (controller) {
                 _mapController = controller;
                 _annotationManager = MapAnnotationManager(controller);
@@ -746,13 +777,10 @@ Positioned(
             left: 16,
             right: 16,
             child: HomeHeader(
-              autoTheme: _autoTheme,
+              isNightMode: _nightMode,
               isNight: _isNight,
               isLoading: _isLoading,
-              onAutoThemeChanged: (value) {
-                if (!mounted) return;
-                setState(() => _autoTheme = value);
-              },
+              onNightModeChanged: _setNightMode,
             ),
           ),
 
@@ -883,46 +911,33 @@ Positioned(
   }
 
   void _toggle3D() async {
-    final wasActive = _is3DMode;
-    setState(() => _is3DMode = !_is3DMode);
-
-    if (!wasActive) {
-      // Passage en 3D : le style hybrid se charge → _onStyleLoaded s'en occupe
-    } else {
-      // Passage en 2D : reset la caméra, le nouveau style est clean
-      final pos = await _mapController?.queryCameraPosition();
-      if (pos != null) {
-        _mapController?.animateCamera(CameraUpdate.newCameraPosition(
-          CameraPosition(
-            target: pos.target,
-            zoom: pos.zoom,
-            tilt: 0,
-            bearing: 0,
-          ),
-        ));
-      }
-    }
-  }
-
-  Future<void> _add3DBuildings() async {
-    if (_mapController == null) return;
+    final enable3D = !_is3DMode;
+    final controller = _mapController;
+    final camera = await controller?.queryCameraPosition();
+    String style;
     try {
-      await _mapController!.addFillExtrusionLayer(
-        'maptiler_planet',
-        '3d-buildings',
-        const FillExtrusionLayerProperties(
-          fillExtrusionColor: '#1a3a5c',
-          fillExtrusionHeight: [
-            'interpolate', ['linear'],
-            ['zoom'], 15, 0, 16, ['get', 'render_height'],
-          ],
-          fillExtrusionBase: ['get', 'render_min_height'],
-          fillExtrusionOpacity: 0.75,
-        ),
-        sourceLayer: 'building',
+      style = await MapConfig.loadExplorerStyle(
+        _isNight ? ExplorerAmbience.night : ExplorerAmbience.day,
+        includeBuildings: enable3D,
       );
-    } catch (e) {
-      debugPrint('⚠️ 3D buildings error: $e');
+    } catch (_) {
+      style = _isNight ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
+    }
+    if (!mounted) return;
+    setState(() {
+      _is3DMode = enable3D;
+      _mapStyleString = style;
+    });
+    if (controller != null) await controller.setStyle(style);
+    if (camera != null) {
+      await controller?.animateCamera(CameraUpdate.newCameraPosition(
+        CameraPosition(
+          target: camera.target,
+          zoom: camera.zoom < 15 && enable3D ? 15 : camera.zoom,
+          tilt: enable3D ? 52 : 0,
+          bearing: enable3D ? 20 : 0,
+        ),
+      ));
     }
   }
 

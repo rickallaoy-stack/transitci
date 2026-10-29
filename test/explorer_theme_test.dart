@@ -1,5 +1,10 @@
+import 'dart:convert';
+
 import 'package:flutter_test/flutter_test.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 import 'package:transit_ci/core/theme/explorer_theme.dart';
+import 'package:transit_ci/core/map_config.dart';
+import 'package:transit_ci/services/settings_service.dart';
 
 void main() {
   group('ExplorerTheme', () {
@@ -39,5 +44,40 @@ void main() {
     expect(ExplorerGraphicsQuality.auto.label, 'Auto');
     expect(ExplorerGraphicsQuality.high.label, isNotEmpty);
     expect(ExplorerGraphicsQuality.economical.description, isNotEmpty);
+  });
+
+  test('night mode is an explicit persisted day/night choice', () async {
+    SharedPreferences.setMockInitialValues({});
+
+    expect(await SettingsService.getNightMode(), isFalse);
+    await SettingsService.setNightMode(true);
+    expect(await SettingsService.getNightMode(), isTrue);
+    await SettingsService.setNightMode(false);
+    expect(await SettingsService.getNightMode(), isFalse);
+  });
+
+  test('immersive day and night styles keep 3D buildings until 2D is chosen',
+      () async {
+    final day = jsonDecode(await MapConfig.loadExplorerStyle(
+      ExplorerAmbience.day,
+    )) as Map<String, dynamic>;
+    final night = jsonDecode(await MapConfig.loadExplorerStyle(
+      ExplorerAmbience.night,
+    )) as Map<String, dynamic>;
+    final flat = jsonDecode(await MapConfig.loadExplorerStyle(
+      ExplorerAmbience.night,
+      includeBuildings: false,
+    )) as Map<String, dynamic>;
+
+    bool has3DBuildings(Map<String, dynamic> style) =>
+        (style['layers'] as List).any(
+          (layer) => layer['id'] == 'explorer-buildings-3d',
+        );
+
+    expect(has3DBuildings(day), isTrue);
+    expect(has3DBuildings(night), isTrue);
+    expect(has3DBuildings(flat), isFalse);
+    expect(day['layers'][0]['paint']['background-color'],
+        isNot(night['layers'][0]['paint']['background-color']));
   });
 }

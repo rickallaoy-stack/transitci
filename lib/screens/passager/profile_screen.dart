@@ -13,15 +13,13 @@ class PassagerProfileScreen extends StatefulWidget {
 
 class _PassagerProfileScreenState extends State<PassagerProfileScreen> {
   List<DestinationHistory> _historique = [];
-  bool _autoTheme = false;
+  bool _nightMode = false;
   bool _loading = true;
 
   static const _orange = Color(0xFFFF6B2B);
 
   bool get _isNight {
-    if (!_autoTheme) return false;
-    final h = DateTime.now().hour;
-    return h >= 19 || h < 6;
+    return _nightMode;
   }
 
   Color get _bg =>
@@ -51,11 +49,11 @@ class _PassagerProfileScreenState extends State<PassagerProfileScreen> {
   }
 
   Future<void> _load() async {
-    final auto = await SettingsService.getAutoTheme();
+    final nightMode = await SettingsService.getNightMode();
     final hist = await FavoritesService.instance.getHistory();
     if (!mounted) return;
     setState(() {
-      _autoTheme = auto;
+      _nightMode = nightMode;
       _historique = hist;
       _loading = false;
     });

@@ -55,9 +55,7 @@ class _NavigationScreenState extends State<NavigationScreen>
   bool _panelExpanded = false;
   bool _isDisposed = false;
   String? _mapStyleString;
-  ExplorerAmbience _mapAmbience = ExplorerAmbience.day;
   ExplorerGraphicsQuality _graphicsQuality = ExplorerGraphicsQuality.auto;
-  Timer? _ambienceTimer;
   Timer? _avatarTimer;
   Timer? _stationPulseTimer;
   LatLng? _avatarFrom;
@@ -178,27 +176,25 @@ class _NavigationScreenState extends State<NavigationScreen>
   }
 
   Future<void> _loadSettings() async {
-    var auto = false;
+    var nightMode = false;
     var quality = ExplorerGraphicsQuality.auto;
     try {
-      auto = await SettingsService.getAutoTheme();
+      nightMode = await SettingsService.getNightMode();
       quality = await SettingsService.getExplorerGraphicsQuality();
     } catch (_) {
       // réglage illisible : thème jour par défaut
     }
-    final ambience = ExplorerTheme.ambienceAt(DateTime.now());
+    final ambience = nightMode ? ExplorerAmbience.night : ExplorerAmbience.day;
     String mapStyle;
     try {
       mapStyle = await MapConfig.loadExplorerStyle(ambience);
     } catch (_) {
-      mapStyle = MapConfig.styleUrlAuto;
+      mapStyle = nightMode ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
     }
     if (!mounted) return;
-    final h = DateTime.now().hour;
     setState(() {
-      _isNight = auto && (h >= 19 || h < 6);
+      _isNight = nightMode;
       _graphicsQuality = quality;
-      _mapAmbience = ambience;
       _mapStyleString = mapStyle;
       _settingsLoaded = true;
     });
@@ -207,10 +203,6 @@ class _NavigationScreenState extends State<NavigationScreen>
     } else {
       _pulseController.stop();
     }
-    _ambienceTimer = Timer.periodic(
-      ExplorerTheme.ambientCheckInterval,
-      (_) => _refreshMapAmbience(),
-    );
   }
 
   bool get _animationsAllowed {
@@ -219,26 +211,6 @@ class _NavigationScreenState extends State<NavigationScreen>
     final reduceMotion = WidgetsBinding
         .instance.platformDispatcher.accessibilityFeatures.disableAnimations;
     return !reduceMotion;
-  }
-
-  Future<void> _refreshMapAmbience() async {
-    final ambience = ExplorerTheme.ambienceAt(DateTime.now());
-    if (ambience == _mapAmbience || !mounted) return;
-    try {
-      final style = await MapConfig.loadExplorerStyle(ambience);
-      if (!mounted || _isDisposed) return;
-      final controller = _mapController;
-      setState(() {
-        _styleLoaded = false;
-        _mapAmbience = ambience;
-        _mapStyleString = style;
-      });
-      if (controller != null) {
-        await controller.setStyle(style);
-      }
-    } catch (_) {
-      // Keep the rendered style if the local style asset cannot be read.
-    }
   }
 
   Future<void> _initialiserNavigation() async {
@@ -812,7 +784,8 @@ Future<void> _placerMarqueurs() async {
               tilt: 52,
               bearing: -12,
             ),
-            styleString: _mapStyleString ?? MapConfig.styleUrlAuto,
+            styleString: _mapStyleString ??
+                (_isNight ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid),
             onMapCreated: (controller) {
               _mapController = controller;
               _annotationManager = MapAnnotationManager(controller);
@@ -1611,7 +1584,6 @@ Future<void> _placerMarqueurs() async {
   @override
   void dispose() {
     _isDisposed = true;
-    _ambienceTimer?.cancel();
     _avatarTimer?.cancel();
     _stationPulseTimer?.cancel();
     _clockTimer?.cancel();
