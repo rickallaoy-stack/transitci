@@ -56,6 +56,7 @@ class _NavigationScreenState extends State<NavigationScreen>
   ExplorerGraphicsQuality _graphicsQuality = ExplorerGraphicsQuality.auto;
   Timer? _ambienceTimer;
   Timer? _avatarTimer;
+  Timer? _stationPulseTimer;
   LatLng? _avatarFrom;
   LatLng? _avatarTarget;
   DateTime? _avatarMoveStarted;
@@ -63,6 +64,7 @@ class _NavigationScreenState extends State<NavigationScreen>
   double _avatarFromBearing = 0;
   double _avatarTargetBearing = 0;
   bool _avatarUpdatePending = false;
+  bool? _stationLabelsVisible;
 
   int _segmentActif = 0;
 
@@ -102,6 +104,17 @@ class _NavigationScreenState extends State<NavigationScreen>
 
   Segment get _segmentCourant => widget.trajet.segments[
       _segmentActif.clamp(0, widget.trajet.segments.length - 1)];
+
+  int get _activeStationMarkerIndex {
+    final currentIndex = widget.trajet.segments.indexOf(_segmentCourant);
+    var transportIndex = 0;
+    for (var i = 0; i < widget.trajet.segments.length; i++) {
+      if (widget.trajet.segments[i].type != TypeSegment.transport) continue;
+      if (i >= currentIndex) return transportIndex;
+      transportIndex++;
+    }
+    return _segmentsTransport.isEmpty ? -1 : _segmentsTransport.length - 1;
+  }
 
   Segment? _findActiveSegment() {
     if (_routePoints.isEmpty || widget.trajet.segments.isEmpty) return null;
@@ -206,6 +219,7 @@ class _NavigationScreenState extends State<NavigationScreen>
       if (!mounted || _isDisposed) return;
       final controller = _mapController;
       setState(() {
+        _styleLoaded = false;
         _mapAmbience = ambience;
         _mapStyleString = style;
       });
@@ -245,6 +259,7 @@ class _NavigationScreenState extends State<NavigationScreen>
       }
       await _tracerTousLesSegments();
       await _placerMarqueurs();
+      await _adaptStationLabelsToZoom();
 
       await Future.delayed(const Duration(milliseconds: 300));
       if (mounted) _panelController.forward();
@@ -410,6 +425,7 @@ Future<void> _placerMarqueurs() async {
 
   // Marqueurs GARES de correspondance
   final segmentsTransport = _segmentsTransport;
+  final activeStationIndex = _activeStationMarkerIndex;
   for (int i = 0; i < segmentsTransport.length; i++) {
     final s = segmentsTransport[i];
     if (s.gare == null) continue;
@@ -421,11 +437,13 @@ Future<void> _placerMarqueurs() async {
       TransportType.yango    => 'arena_yellow',
     };
 
-    final baseSize = i == 0 ? 0.75 : 0.9;
+    final isVisited = i < activeStationIndex;
+    final isActive = i == activeStationIndex;
+    final baseSize = isVisited ? 0.7 : (isActive ? 1.0 : 0.82);
     final symbol = await _annotationManager!.addMarker(
       id: 'gare_$i',
       position: LatLng(s.deLatitude, s.deLongitude),
-      imageName: imageName,
+      imageName: isVisited ? 'arena_visited' : imageName,
       size: baseSize,
     );
     _symbols['gare_$i'] = symbol;
@@ -433,13 +451,14 @@ Future<void> _placerMarqueurs() async {
     final label = await _annotationManager!.addTextMarker(
       id: 'gare_label_$i',
       position: LatLng(s.deLatitude, s.deLongitude),
-      text: s.gare!.nom,
-      size: i == 0 ? 11.0 : 12.0,
+      text: '${s.gare!.nom}\n${isActive ? 'RELAIS ACTIF' : (isVisited ? 'RELAIS VISITÉ' : 'RELAIS')}',
+      size: isActive ? 12.0 : 10.5,
       color: _isNight ? '#FFFFFF' : '#17212B',
       anchor: 'top',
     );
     _symbols['gare_label_$i'] = label;
   }
+  _startStationPulse();
 
   // Marqueur DESTINATION
   final dest = await _annotationManager!.addMarker(
@@ -493,12 +512,87 @@ Future<void> _placerMarqueurs() async {
     if (_segmentActif < widget.trajet.segments.length - 1) {
       HapticFeedback.mediumImpact();
       setState(() => _segmentActif++);
+      _refreshStationStates();
       final s = _segmentCourant;
       _mapController?.animateCamera(
         CameraUpdate.newLatLngZoom(
           LatLng(s.deLatitude, s.deLongitude), 15,
         ),
       );
+    }
+  }
+
+  void _refreshStationStates() {
+    final manager = _annotationManager;
+    if (manager == null || !_styleLoaded) return;
+    final active = _activeStationMarkerIndex;
+    final stations = _segmentsTransport;
+    for (var i = 0; i < stations.length; i++) {
+      final segment = stations[i];
+      if (segment.gare == null) continue;
+      final visited = i < active;
+      final selected = i == active;
+      final image = visited
+          ? 'arena_visited'
+          : switch (segment.gare!.type) {
+              TransportType.woroWoro => 'arena_orange',
+              TransportType.gbaka => 'arena_green',
+              TransportType.sotra => 'arena_blue',
+              TransportType.yango => 'arena_yellow',
+            };
+      unawaited(manager.updateMarkerAppearance(
+        'gare_$i',
+        imageName: image,
+        size: visited ? 0.7 : (selected ? 1.0 : 0.82),
+      ));
+      unawaited(manager.updateMarkerAppearance(
+        'gare_label_$i',
+        text: '${segment.gare!.nom}\n${selected ? 'RELAIS ACTIF' : (visited ? 'RELAIS VISITÉ' : 'RELAIS')}',
+        textSize: selected ? 12 : 10.5,
+        textColor: _isNight ? '#FFFFFF' : '#173941',
+      ));
+    }
+    _startStationPulse();
+  }
+
+  void _startStationPulse() {
+    _stationPulseTimer?.cancel();
+    if (!_animationsAllowed || _activeStationMarkerIndex < 0) return;
+    var expanded = false;
+    _stationPulseTimer = Timer.periodic(const Duration(milliseconds: 700), (_) {
+      final manager = _annotationManager;
+      final active = _activeStationMarkerIndex;
+      if (manager == null || !_styleLoaded || active < 0 || _isDisposed) return;
+      expanded = !expanded;
+      unawaited(manager.updateMarkerAppearance(
+        'gare_$active',
+        size: expanded ? 1.1 : 0.96,
+      ));
+    });
+  }
+
+  Future<void> _adaptStationLabelsToZoom() async {
+    final controller = _mapController;
+    final manager = _annotationManager;
+    if (controller == null || manager == null || !_styleLoaded) return;
+    try {
+      final camera = await controller.queryCameraPosition();
+      if (camera == null) return;
+      final visible = camera.zoom >= 13;
+      if (visible == _stationLabelsVisible) return;
+      _stationLabelsVisible = visible;
+      final stations = _segmentsTransport;
+      for (var i = 0; i < stations.length; i++) {
+        final station = stations[i];
+        if (station.gare == null) continue;
+        final active = i == _activeStationMarkerIndex;
+        unawaited(manager.updateMarkerAppearance(
+          'gare_label_$i',
+          textSize: visible ? (active ? 12 : 10.5) : 0,
+        ));
+      }
+    } catch (_) {
+      // A camera query may race with a style reload; labels remain as rendered.
     }
   }
 
@@ -707,6 +801,10 @@ Future<void> _placerMarqueurs() async {
               await _annotationManager?.addStationArenaImage('arena_green', const Color(0xFF00C896));
               await _annotationManager?.addStationArenaImage('arena_blue', const Color(0xFF2196F3));
               await _annotationManager?.addStationArenaImage('arena_yellow', const Color(0xFFFFCC00));
+              await _annotationManager?.addStationArenaImage(
+                'arena_visited',
+                ExplorerTheme.leafDeep,
+              );
 
               await _annotationManager?.addPinImage('pin_depart', const Color(0xFF00C896));
               await _annotationManager?.addPinImage('pin_destination', const Color(0xFFFF6B2B));
@@ -728,10 +826,16 @@ Future<void> _placerMarqueurs() async {
                 }
               }
 
+              _stationLabelsVisible = null;
               setState(() => _styleLoaded = true);
+              if (_routePoints.isNotEmpty && mounted && !_isDisposed) {
+                await _tracerTousLesSegments();
+                await _placerMarqueurs();
+                await _adaptStationLabelsToZoom();
+              }
             },
             onCameraMove: (position) {},
-            onCameraIdle: () {},
+            onCameraIdle: _adaptStationLabelsToZoom,
             myLocationEnabled: false,
             compassEnabled: false,
             logoEnabled: false,
@@ -1377,6 +1481,7 @@ Future<void> _placerMarqueurs() async {
     _isDisposed = true;
     _ambienceTimer?.cancel();
     _avatarTimer?.cancel();
+    _stationPulseTimer?.cancel();
     _navSubscription?.cancel();
     _navService.stopNavigation();
     _panelController.dispose();

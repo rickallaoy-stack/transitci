@@ -277,6 +277,28 @@ class MapAnnotationManager {
     );
   }
 
+  Future<void> updateMarkerAppearance(
+    String id, {
+    String? imageName,
+    double? size,
+    String? text,
+    String? textColor,
+    double? textSize,
+  }) async {
+    final symbol = _symbols[id];
+    if (symbol == null) return;
+    await controller.updateSymbol(
+      symbol,
+      SymbolOptions(
+        iconImage: imageName,
+        iconSize: size,
+        textField: text,
+        textColor: textColor,
+        textSize: textSize,
+      ),
+    );
+  }
+
   Future<Symbol?> getMarker(String id) async => _symbols[id];
 
   Future<Line?> getLine(String id) async => _lines[id];
