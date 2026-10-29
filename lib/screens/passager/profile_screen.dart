@@ -136,10 +136,9 @@ class _PassagerProfileScreenState extends State<PassagerProfileScreen> {
                   card: _card,
                   textPrimary: _textPrimary,
                   textSecondary: _textSecondary,
-                  onTap: () {
-                    Navigator.pop(context);
-                    Navigator.pushNamed(context, '/passager/search');
-                  },
+                   onTap: () {
+                      Navigator.pop(context);
+                   },
                 ),
                 childCount: _historique.length > 3 ? 3 : _historique.length,
               ),
@@ -149,7 +148,7 @@ class _PassagerProfileScreenState extends State<PassagerProfileScreen> {
               child: Padding(
                 padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
                 child: GestureDetector(
-                  onTap: () => Navigator.pushNamed(context, '/passager/search'),
+                  onTap: () => Navigator.pop(context),
                   child: Text('Voir tout (${_historique.length})',
                       style: const TextStyle(
                           color: _orange,
@@ -316,7 +315,6 @@ class _PassagerProfileScreenState extends State<PassagerProfileScreen> {
         color: _orange,
         onTap: () {
           Navigator.pop(context);
-          Navigator.pushNamed(context, '/passager/search');
         },
       ),
       _QuickItem(
