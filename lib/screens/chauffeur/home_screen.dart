@@ -179,7 +179,9 @@ class _HomeScreenState extends State<HomeScreen> {
   Future<void> _envoyerPosition() async {
     try {
       final position = await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
       );
 
       await _service.envoyerPosition(

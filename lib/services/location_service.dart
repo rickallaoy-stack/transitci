@@ -24,7 +24,9 @@ class LocationService {
 
     try {
       return await Geolocator.getCurrentPosition(
-        desiredAccuracy: LocationAccuracy.high,
+        locationSettings: const LocationSettings(
+          accuracy: LocationAccuracy.high,
+        ),
       ).timeout(const Duration(seconds: 8));
     } on TimeoutException {
       // Pas de fix GPS frais (fréquent sur émulateur) : on utilise la dernière
