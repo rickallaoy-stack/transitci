@@ -58,6 +58,40 @@ class MapAnnotationManager {
     await addImage(name, bytes!.buffer.asUint8List());
   }
 
+  /// Original player marker drawn with Canvas; iconRotate points it to heading.
+  Future<void> addExplorerAvatarImage(String name, {int size = 72}) async {
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()));
+    final center = Offset(size / 2, size / 2);
+    canvas.drawCircle(center.translate(0, size * .035), size * .43,
+        Paint()..color = Colors.black.withValues(alpha: .24));
+    canvas.drawCircle(center, size * .45,
+        Paint()..color = const Color(0x3318AFC0));
+    canvas.drawCircle(center, size * .36,
+        Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = size * .055);
+    canvas.drawCircle(center, size * .30,
+        Paint()..color = const Color(0xFF087E8B));
+    final headingCone = Path()
+      ..moveTo(size * .5, size * .05)
+      ..lineTo(size * .68, size * .39)
+      ..lineTo(size * .5, size * .34)
+      ..lineTo(size * .32, size * .39)
+      ..close();
+    canvas.drawPath(headingCone, Paint()..color = Colors.white);
+    canvas.drawCircle(Offset(size * .5, size * .54), size * .075,
+        Paint()..color = Colors.white);
+    canvas.drawRRect(
+      RRect.fromRectAndRadius(
+        Rect.fromCenter(center: Offset(size * .5, size * .68), width: size * .22, height: size * .19),
+        Radius.circular(size * .08),
+      ),
+      Paint()..color = Colors.white,
+    );
+    final image = await recorder.endRecording().toImage(size, size);
+    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
+    await addImage(name, bytes!.buffer.asUint8List());
+  }
+
   Future<void> addNumberImage(String name, int number, Color bg) async {
     const double size = 40;
     final recorder = ui.PictureRecorder();
@@ -228,6 +262,19 @@ class MapAnnotationManager {
       final newSymbol = await controller.addSymbol(newOptions);
       _symbols[id] = newSymbol;
     }
+  }
+
+  Future<void> updateMarkerPose(
+    String id, {
+    required LatLng position,
+    required double bearing,
+  }) async {
+    final symbol = _symbols[id];
+    if (symbol == null) return;
+    await controller.updateSymbol(
+      symbol,
+      SymbolOptions(geometry: position, iconRotate: bearing),
+    );
   }
 
   Future<Symbol?> getMarker(String id) async => _symbols[id];

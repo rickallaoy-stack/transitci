@@ -55,6 +55,14 @@ class _NavigationScreenState extends State<NavigationScreen>
   ExplorerAmbience _mapAmbience = ExplorerAmbience.day;
   ExplorerGraphicsQuality _graphicsQuality = ExplorerGraphicsQuality.auto;
   Timer? _ambienceTimer;
+  Timer? _avatarTimer;
+  LatLng? _avatarFrom;
+  LatLng? _avatarTarget;
+  DateTime? _avatarMoveStarted;
+  double _avatarBearing = 0;
+  double _avatarFromBearing = 0;
+  double _avatarTargetBearing = 0;
+  bool _avatarUpdatePending = false;
 
   int _segmentActif = 0;
 
@@ -388,16 +396,16 @@ Future<void> _tracerTousLesSegments() async {
 
 Future<void> _placerMarqueurs() async {
   if (!_styleLoaded || _annotationManager == null || _isDisposed || !mounted) return;
-  // Marqueur DÉPART
+  // Marqueur du joueur : sa position brute reste indépendante du tracé.
   if (_userLat != null && _userLon != null) {
     final s = await _annotationManager!.addMarker(
-      id: 'depart',
+      id: 'player',
       position: LatLng(_userLat!, _userLon!),
-      imageName: 'pin_depart',
-      size: 1.0,
-      anchor: 'bottom',
+      imageName: 'explorer_avatar',
+      size: 0.72,
+      anchor: 'center',
     );
-    _symbols['depart'] = s;
+    _symbols['player'] = s;
   }
 
   // Marqueurs GARES de correspondance
@@ -542,6 +550,8 @@ Future<void> _placerMarqueurs() async {
       _onArrived();
     }
 
+    _animatePlayerAvatar(snapshot.position, snapshot.bearing);
+
     if (_autoRecenter && _mapController != null) {
       _mapController!.animateCamera(
         CameraUpdate.newCameraPosition(
@@ -554,6 +564,80 @@ Future<void> _placerMarqueurs() async {
         ),
       );
     }
+  }
+
+  void _animatePlayerAvatar(LatLng position, double? bearing) {
+    final manager = _annotationManager;
+    if (manager == null || !_styleLoaded || _isDisposed) return;
+
+    final currentPosition = _avatarTarget ??
+        (_userLat != null && _userLon != null
+            ? LatLng(_userLat!, _userLon!)
+            : position);
+    _avatarFrom = _avatarVisualPosition() ?? currentPosition;
+    _avatarTarget = position;
+    _avatarMoveStarted = DateTime.now();
+    _avatarFromBearing = _avatarBearing;
+    _avatarTargetBearing = bearing == null || bearing < 0 ? _avatarBearing : bearing;
+    _avatarTimer?.cancel();
+
+    if (!_animationsAllowed) {
+      _avatarBearing = _avatarTargetBearing;
+      unawaited(manager.updateMarkerPose(
+        'player',
+        position: position,
+        bearing: _avatarBearing,
+      ));
+      return;
+    }
+
+    _avatarTimer = Timer.periodic(const Duration(milliseconds: 100), (timer) {
+      if (!mounted || _isDisposed || _avatarUpdatePending) return;
+      final from = _avatarFrom;
+      final target = _avatarTarget;
+      final started = _avatarMoveStarted;
+      if (from == null || target == null || started == null) {
+        timer.cancel();
+        return;
+      }
+
+      final elapsed = DateTime.now().difference(started).inMilliseconds;
+      final progress = (elapsed / ExplorerTheme.avatarInterpolation.inMilliseconds)
+          .clamp(0.0, 1.0);
+      final eased = Curves.easeOutCubic.transform(progress);
+      final nextPosition = LatLng(
+        from.latitude + (target.latitude - from.latitude) * eased,
+        from.longitude + (target.longitude - from.longitude) * eased,
+      );
+      final turn = ((_avatarTargetBearing - _avatarFromBearing + 540) % 360) - 180;
+      _avatarBearing = (_avatarFromBearing + turn * eased + 360) % 360;
+      _avatarUpdatePending = true;
+      manager
+          .updateMarkerPose(
+            'player',
+            position: nextPosition,
+            bearing: _avatarBearing,
+          )
+          .whenComplete(() {
+            _avatarUpdatePending = false;
+          });
+      if (progress >= 1) timer.cancel();
+    });
+  }
+
+  LatLng? _avatarVisualPosition() {
+    final from = _avatarFrom;
+    final target = _avatarTarget;
+    final started = _avatarMoveStarted;
+    if (from == null || target == null || started == null) return null;
+    final progress = (DateTime.now().difference(started).inMilliseconds /
+            ExplorerTheme.avatarInterpolation.inMilliseconds)
+        .clamp(0.0, 1.0);
+    final eased = Curves.easeOutCubic.transform(progress);
+    return LatLng(
+      from.latitude + (target.latitude - from.latitude) * eased,
+      from.longitude + (target.longitude - from.longitude) * eased,
+    );
   }
 
   void _onArrived() {
@@ -626,6 +710,7 @@ Future<void> _placerMarqueurs() async {
 
               await _annotationManager?.addPinImage('pin_depart', const Color(0xFF00C896));
               await _annotationManager?.addPinImage('pin_destination', const Color(0xFFFF6B2B));
+              await _annotationManager?.addExplorerAvatarImage('explorer_avatar');
 
               if (mounted && _mapController != null) {
                 final pos = await _mapController!.queryCameraPosition();
@@ -647,7 +732,7 @@ Future<void> _placerMarqueurs() async {
             },
             onCameraMove: (position) {},
             onCameraIdle: () {},
-            myLocationEnabled: true,
+            myLocationEnabled: false,
             compassEnabled: false,
             logoEnabled: false,
             scaleControlEnabled: false,
@@ -1291,6 +1376,7 @@ Future<void> _placerMarqueurs() async {
   void dispose() {
     _isDisposed = true;
     _ambienceTimer?.cancel();
+    _avatarTimer?.cancel();
     _navSubscription?.cancel();
     _navService.stopNavigation();
     _panelController.dispose();
