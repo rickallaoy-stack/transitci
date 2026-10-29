@@ -147,8 +147,8 @@ class _GainsScreenState extends State<GainsScreen> {
                             Container(
                               width: 32,
                               height: 32,
-                              decoration: BoxDecoration(
-                                color: const Color(0xFFEAF3DE),
+                              decoration: const BoxDecoration(
+                                color: Color(0xFFEAF3DE),
                                 shape: BoxShape.circle,
                               ),
                               alignment: Alignment.center,

@@ -95,7 +95,7 @@ class AppTheme {
       useMaterial3: true,
       colorScheme: darkColorScheme,
       scaffoldBackgroundColor: darkBg,
-      appBarTheme: AppBarTheme(
+      appBarTheme: const AppBarTheme(
         backgroundColor: darkSurface,
         foregroundColor: darkTextPrimary,
         elevation: 0,
@@ -123,7 +123,7 @@ class AppTheme {
           borderRadius: BorderRadius.circular(16),
         ),
       ),
-      dividerTheme: DividerThemeData(
+      dividerTheme: const DividerThemeData(
         color: darkStroke,
         thickness: 1,
       ),

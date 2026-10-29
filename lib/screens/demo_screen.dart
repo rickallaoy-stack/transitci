@@ -62,7 +62,7 @@ class _DemoScreenState extends State<DemoScreen> with TickerProviderStateMixin {
 
   static List<Trajet> _buildTrajetsDemo() {
     return [
-      Trajet(
+      const Trajet(
         segments: [
           Segment(
             type: TypeSegment.piedVersGare,
@@ -103,7 +103,7 @@ class _DemoScreenState extends State<DemoScreen> with TickerProviderStateMixin {
         score: 34 + 300 * 2.0 + 0 * 5,
         resume: 'Woro-Woro vers Plateau (~34 min)',
       ),
-      Trajet(
+      const Trajet(
         segments: [
           Segment(
             type: TypeSegment.piedVersGare,
@@ -144,7 +144,7 @@ class _DemoScreenState extends State<DemoScreen> with TickerProviderStateMixin {
         score: 42 + 250 * 2.0 + 0 * 5,
         resume: 'Gbaka vers Plateau (~42 min)',
       ),
-      Trajet(
+      const Trajet(
         segments: [
           Segment(
             type: TypeSegment.piedVersGare,
@@ -298,7 +298,7 @@ class _DemoScreenState extends State<DemoScreen> with TickerProviderStateMixin {
               color: Colors.red.shade900.withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.traffic_rounded, size: 40, color: Colors.red),
+            child: const Icon(Icons.traffic_rounded, size: 40, color: Colors.red),
           ),
           const SizedBox(height: 24),
           Text(
@@ -370,7 +370,7 @@ class _DemoScreenState extends State<DemoScreen> with TickerProviderStateMixin {
               color: AppTheme.primary.withValues(alpha: 0.15),
               shape: BoxShape.circle,
             ),
-            child: Icon(Icons.alt_route_rounded, size: 40, color: AppTheme.primary),
+            child: const Icon(Icons.alt_route_rounded, size: 40, color: AppTheme.primary),
           ),
           const SizedBox(height: 24),
           Text(
@@ -799,7 +799,7 @@ class _DemoInteractivePageState extends State<_DemoInteractivePage> {
                         ),
                         child: Row(
                           children: [
-                            Icon(Icons.search, color: AppTheme.primary, size: 18),
+                            const Icon(Icons.search, color: AppTheme.primary, size: 18),
                             const SizedBox(width: 8),
                             Expanded(
                               child: Text(
@@ -1078,7 +1078,7 @@ class _DemoGuideBubble extends StatelessWidget {
           Expanded(
             child: Text(
               _guideText,
-              style: TextStyle(color: Colors.white, fontSize: 12),
+              style: const TextStyle(color: Colors.white, fontSize: 12),
             ),
           ),
         ],
