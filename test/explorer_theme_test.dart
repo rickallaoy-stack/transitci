@@ -7,6 +7,8 @@ import 'package:transit_ci/core/map_config.dart';
 import 'package:transit_ci/services/settings_service.dart';
 
 void main() {
+  TestWidgetsFlutterBinding.ensureInitialized();
+
   group('ExplorerTheme', () {
     test('switches ambience at the Abidjan day and night boundaries', () {
       expect(
