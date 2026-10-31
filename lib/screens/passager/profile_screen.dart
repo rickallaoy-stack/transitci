@@ -1,7 +1,10 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
+import 'package:image_picker/image_picker.dart';
 import '../../app_theme.dart';
 import '../../services/favorites_service.dart';
+import '../../services/profile_image_service.dart';
 import '../../services/settings_service.dart';
 
 class PassagerProfileScreen extends StatefulWidget {
@@ -15,6 +18,7 @@ class _PassagerProfileScreenState extends State<PassagerProfileScreen> {
   List<DestinationHistory> _historique = [];
   bool _nightMode = false;
   bool _loading = true;
+  Uint8List? _avatar;
 
   static const _orange = Color(0xFFFF6B2B);
 
@@ -51,12 +55,69 @@ class _PassagerProfileScreenState extends State<PassagerProfileScreen> {
   Future<void> _load() async {
     final nightMode = await SettingsService.getNightMode();
     final hist = await FavoritesService.instance.getHistory();
+    final avatar = await ProfileImageService.load();
     if (!mounted) return;
     setState(() {
       _nightMode = nightMode;
       _historique = hist;
+      _avatar = avatar;
       _loading = false;
     });
+  }
+
+  Future<void> _changeAvatar() async {
+    HapticFeedback.lightImpact();
+    final action = await showModalBottomSheet<String>(
+      context: context,
+      backgroundColor: _card,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+      ),
+      builder: (ctx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.photo_library_outlined, color: _orange),
+              title: Text('Choisir dans la galerie',
+                  style: TextStyle(color: _textPrimary)),
+              onTap: () => Navigator.pop(ctx, 'gallery'),
+            ),
+            if (!kIsWeb)
+              ListTile(
+                leading: const Icon(Icons.camera_alt_outlined, color: _orange),
+                title: Text('Prendre une photo',
+                    style: TextStyle(color: _textPrimary)),
+                onTap: () => Navigator.pop(ctx, 'camera'),
+              ),
+            if (_avatar != null)
+              ListTile(
+                leading: const Icon(Icons.delete_outline, color: Colors.red),
+                title: const Text('Supprimer la photo',
+                    style: TextStyle(color: Colors.red)),
+                onTap: () => Navigator.pop(ctx, 'remove'),
+              ),
+          ],
+        ),
+      ),
+    );
+    if (action == null) return;
+    try {
+      if (action == 'remove') {
+        await ProfileImageService.remove();
+        if (mounted) setState(() => _avatar = null);
+        return;
+      }
+      final bytes = await ProfileImageService.pick(
+        action == 'camera' ? ImageSource.camera : ImageSource.gallery,
+      );
+      if (bytes != null && mounted) setState(() => _avatar = bytes);
+    } catch (_) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('Impossible de charger la photo')),
+      );
+    }
   }
 
   Future<void> _clearHistory() async {
@@ -221,17 +282,41 @@ class _PassagerProfileScreenState extends State<PassagerProfileScreen> {
           const SizedBox(height: 20),
           Row(
             children: [
-              Container(
-                width: 64,
-                height: 64,
-                decoration: BoxDecoration(
-                  color: Colors.white.withValues(alpha: 0.25),
-                  shape: BoxShape.circle,
-                  border: Border.all(
-                      color: Colors.white.withValues(alpha: 0.6), width: 2),
+              GestureDetector(
+                onTap: _changeAvatar,
+                child: Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    Container(
+                      width: 64,
+                      height: 64,
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.25),
+                        shape: BoxShape.circle,
+                        border: Border.all(
+                            color: Colors.white.withValues(alpha: 0.6), width: 2),
+                        image: _avatar == null
+                            ? null
+                            : DecorationImage(
+                                image: MemoryImage(_avatar!), fit: BoxFit.cover),
+                      ),
+                      child: _avatar == null
+                          ? const Icon(Icons.person_rounded, color: Colors.white, size: 32)
+                          : null,
+                    ),
+                    Positioned(
+                      right: -2,
+                      bottom: -2,
+                      child: Container(
+                        padding: const EdgeInsets.all(4),
+                        decoration: const BoxDecoration(
+                            color: Colors.white, shape: BoxShape.circle),
+                        child: const Icon(Icons.camera_alt_rounded,
+                            size: 12, color: _orange),
+                      ),
+                    ),
+                  ],
                 ),
-                child: const Icon(Icons.person_rounded,
-                    color: Colors.white, size: 32),
               ),
               const SizedBox(width: 16),
               Expanded(
