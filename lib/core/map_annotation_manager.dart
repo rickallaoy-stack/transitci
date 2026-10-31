@@ -1,10 +1,12 @@
-import 'dart:ui' as ui;
 import 'dart:typed_data';
+import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
 class MapAnnotationManager {
   MapAnnotationManager(this.controller);
+
+  static final Map<String, Uint8List> _spriteCache = <String, Uint8List>{};
 
   final MapLibreMapController controller;
   final Map<String, Symbol> _symbols = {};
@@ -14,147 +16,216 @@ class MapAnnotationManager {
     await controller.addImage(name, bytes, sdf);
   }
 
+  static String _spriteCacheKey(String prefix, Object value, int size) =>
+      '$prefix:${value.hashCode}:$size';
+
+  static Future<Uint8List> _cachedSprite(
+    String prefix,
+    Object value,
+    int size,
+    Future<Uint8List> Function() generator,
+  ) async {
+    final key = _spriteCacheKey(prefix, value, size);
+    final cached = _spriteCache[key];
+    if (cached != null) return cached;
+    final generated = await generator();
+    _spriteCache[key] = generated;
+    return generated;
+  }
+
   Future<void> addColoredCircleImage(String name, Color color, int size) async {
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()));
-    final paint = Paint()..color = color;
-    canvas.drawCircle(Offset(size / 2, size / 2), size * 0.4, paint);
-    final image = await recorder.endRecording().toImage(size, size);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    await addImage(name, bytes!.buffer.asUint8List());
+    final bytes = await _cachedSprite(
+      'circle',
+      '${name}_${color.toARGB32()}',
+      size,
+      () async {
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(
+          recorder,
+          Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+        );
+        final paint = Paint()..color = color;
+        canvas.drawCircle(Offset(size / 2, size / 2), size * 0.4, paint);
+        final image = await recorder.endRecording().toImage(size, size);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      },
+    );
+    await addImage(name, bytes);
   }
 
   Future<void> addStationArenaImage(String name, Color color, {int size = 96}) async {
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()));
-    final center = Offset(size / 2, size / 2);
+    final bytes = await _cachedSprite(
+      'arena',
+      '${name}_${color.toARGB32()}',
+      size,
+      () async {
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(
+          recorder,
+          Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+        );
+        final center = Offset(size / 2, size / 2);
 
-    // Halo, anneaux et socle donnent à chaque gare une silhouette de repère de jeu.
-    canvas.drawCircle(center, size * .47,
-        Paint()..color = color.withValues(alpha: .16));
-    canvas.drawCircle(center, size * .39,
-        Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = size * .045);
-    canvas.drawCircle(center, size * .31,
-        Paint()..color = const Color(0xFF17212B)..style = PaintingStyle.fill);
-    canvas.drawCircle(center, size * .285,
-        Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = size * .025);
+        // Halo, anneaux et socle donnent à chaque gare une silhouette de repère de jeu.
+        canvas.drawCircle(center, size * .47,
+            Paint()..color = color.withValues(alpha: .16));
+        canvas.drawCircle(center, size * .39,
+            Paint()..color = color..style = PaintingStyle.stroke..strokeWidth = size * .045);
+        canvas.drawCircle(center, size * .31,
+            Paint()..color = const Color(0xFF17212B)..style = PaintingStyle.fill);
+        canvas.drawCircle(center, size * .285,
+            Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = size * .025);
 
-    final pedestal = Path()
-      ..moveTo(size * .27, size * .68)
-      ..lineTo(size * .73, size * .68)
-      ..lineTo(size * .64, size * .82)
-      ..lineTo(size * .36, size * .82)
-      ..close();
-    canvas.drawPath(pedestal, Paint()..color = color);
-    canvas.drawOval(
-      Rect.fromCenter(center: Offset(size / 2, size * .82), width: size * .38, height: size * .09),
-      Paint()..color = color.withValues(alpha: .8),
+        final pedestal = Path()
+          ..moveTo(size * .27, size * .68)
+          ..lineTo(size * .73, size * .68)
+          ..lineTo(size * .64, size * .82)
+          ..lineTo(size * .36, size * .82)
+          ..close();
+        canvas.drawPath(pedestal, Paint()..color = color);
+        canvas.drawOval(
+          Rect.fromCenter(center: Offset(size / 2, size * .82), width: size * .38, height: size * .09),
+          Paint()..color = color.withValues(alpha: .8),
+        );
+        canvas.drawCircle(center, size * .105, Paint()..color = color);
+        canvas.drawCircle(center, size * .055, Paint()..color = Colors.white);
+
+        final image = await recorder.endRecording().toImage(size, size);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      },
     );
-    canvas.drawCircle(center, size * .105, Paint()..color = color);
-    canvas.drawCircle(center, size * .055, Paint()..color = Colors.white);
-
-    final image = await recorder.endRecording().toImage(size, size);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    await addImage(name, bytes!.buffer.asUint8List());
+    await addImage(name, bytes);
   }
 
   /// Original player marker drawn with Canvas; iconRotate points it to heading.
   Future<void> addExplorerAvatarImage(String name, {int size = 72}) async {
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()));
-    final center = Offset(size / 2, size / 2);
-    canvas.drawCircle(center.translate(0, size * .035), size * .43,
-        Paint()..color = Colors.black.withValues(alpha: .24));
-    canvas.drawCircle(center, size * .45,
-        Paint()..color = const Color(0x3318AFC0));
-    canvas.drawCircle(center, size * .36,
-        Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = size * .055);
-    canvas.drawCircle(center, size * .30,
-        Paint()..color = const Color(0xFF087E8B));
-    final headingCone = Path()
-      ..moveTo(size * .5, size * .05)
-      ..lineTo(size * .68, size * .39)
-      ..lineTo(size * .5, size * .34)
-      ..lineTo(size * .32, size * .39)
-      ..close();
-    canvas.drawPath(headingCone, Paint()..color = Colors.white);
-    canvas.drawCircle(Offset(size * .5, size * .54), size * .075,
-        Paint()..color = Colors.white);
-    canvas.drawRRect(
-      RRect.fromRectAndRadius(
-        Rect.fromCenter(center: Offset(size * .5, size * .68), width: size * .22, height: size * .19),
-        Radius.circular(size * .08),
-      ),
-      Paint()..color = Colors.white,
+    final bytes = await _cachedSprite(
+      'avatar',
+      '${name}_$size',
+      size,
+      () async {
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(
+          recorder,
+          Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+        );
+        final center = Offset(size / 2, size / 2);
+        canvas.drawCircle(center.translate(0, size * .035), size * .43,
+            Paint()..color = Colors.black.withValues(alpha: .24));
+        canvas.drawCircle(center, size * .45,
+            Paint()..color = const Color(0x3318AFC0));
+        canvas.drawCircle(center, size * .36,
+            Paint()..color = Colors.white..style = PaintingStyle.stroke..strokeWidth = size * .055);
+        canvas.drawCircle(center, size * .30,
+            Paint()..color = const Color(0xFF087E8B));
+        final headingCone = Path()
+          ..moveTo(size * .5, size * .05)
+          ..lineTo(size * .68, size * .39)
+          ..lineTo(size * .5, size * .34)
+          ..lineTo(size * .32, size * .39)
+          ..close();
+        canvas.drawPath(headingCone, Paint()..color = Colors.white);
+        canvas.drawCircle(Offset(size * .5, size * .54), size * .075,
+            Paint()..color = Colors.white);
+        canvas.drawRRect(
+          RRect.fromRectAndRadius(
+            Rect.fromCenter(center: Offset(size * .5, size * .68), width: size * .22, height: size * .19),
+            Radius.circular(size * .08),
+          ),
+          Paint()..color = Colors.white,
+        );
+        final image = await recorder.endRecording().toImage(size, size);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      },
     );
-    final image = await recorder.endRecording().toImage(size, size);
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    await addImage(name, bytes!.buffer.asUint8List());
+    await addImage(name, bytes);
   }
 
   Future<void> addNumberImage(String name, int number, Color bg) async {
     const double size = 40;
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, size, size));
+    final bytes = await _cachedSprite(
+      'number',
+      '${name}_${number}_${bg.toARGB32()}',
+      size.toInt(),
+      () async {
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder, const Rect.fromLTWH(0, 0, size, size));
 
-    canvas.drawCircle(
-      const Offset(size / 2 + 1, size / 2 + 1),
-      size * 0.44,
-      Paint()..color = Colors.black.withValues(alpha: 0.25),
+        canvas.drawCircle(
+          const Offset(size / 2 + 1, size / 2 + 1),
+          size * 0.44,
+          Paint()..color = Colors.black.withValues(alpha: 0.25),
+        );
+        canvas.drawCircle(
+          const Offset(size / 2, size / 2),
+          size * 0.44,
+          Paint()..color = bg,
+        );
+        canvas.drawCircle(
+          const Offset(size / 2, size / 2),
+          size * 0.30,
+          Paint()..color = Colors.white.withValues(alpha: 0.25),
+        );
+
+        final builder = ui.ParagraphBuilder(
+          ui.ParagraphStyle(
+            textAlign: TextAlign.center,
+            fontSize: number >= 100 ? 11 : 14,
+          ),
+        )
+          ..pushStyle(ui.TextStyle(
+            color: Colors.white,
+            fontWeight: FontWeight.bold,
+          ))
+          ..addText('$number');
+
+        final para = builder.build()
+          ..layout(const ui.ParagraphConstraints(width: size));
+        canvas.drawParagraph(para, Offset(0, (size - para.height) / 2));
+
+        final image = await recorder.endRecording().toImage(size.toInt(), size.toInt());
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      },
     );
-    canvas.drawCircle(
-      const Offset(size / 2, size / 2),
-      size * 0.44,
-      Paint()..color = bg,
-    );
-    canvas.drawCircle(
-      const Offset(size / 2, size / 2),
-      size * 0.30,
-      Paint()..color = Colors.white.withValues(alpha: 0.25),
-    );
-
-    final builder = ui.ParagraphBuilder(
-      ui.ParagraphStyle(
-        textAlign: TextAlign.center,
-        fontSize: number >= 100 ? 11 : 14,
-      ),
-    )
-      ..pushStyle(ui.TextStyle(
-        color: Colors.white,
-        fontWeight: FontWeight.bold,
-      ))
-      ..addText('$number');
-
-    final para = builder.build()
-      ..layout(const ui.ParagraphConstraints(width: size));
-    canvas.drawParagraph(para, Offset(0, (size - para.height) / 2));
-
-    final image = await recorder.endRecording().toImage(size.toInt(), size.toInt());
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    await addImage(name, bytes!.buffer.asUint8List());
+    await addImage(name, bytes);
   }
 
   Future<void> addPinImage(String name, Color color, {int size = 48}) async {
-    final recorder = ui.PictureRecorder();
-    final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble() * 1.4));
+    final bytes = await _cachedSprite(
+      'pin',
+      '${name}_${color.toARGB32()}',
+      size,
+      () async {
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(
+          recorder,
+          Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble() * 1.4),
+        );
 
-    final paint = Paint()..color = color;
-    final shadowPaint = Paint()..color = Colors.black.withValues(alpha: 0.3);
+        final paint = Paint()..color = color;
+        final shadowPaint = Paint()..color = Colors.black.withValues(alpha: 0.3);
 
-    canvas.drawCircle(Offset(size / 2 + 1, size / 2 + 2), size * 0.42, shadowPaint);
-    canvas.drawCircle(Offset(size / 2, size / 2), size * 0.42, paint);
-    final innerPaint = Paint()..color = Colors.white;
-    canvas.drawCircle(Offset(size / 2, size / 2), size * 0.22, innerPaint);
-    final path = Path()
-      ..moveTo(size * 0.38, size * 0.82)
-      ..lineTo(size / 2, size * 1.15)
-      ..lineTo(size * 0.62, size * 0.82)
-      ..close();
-    canvas.drawPath(path, paint);
+        canvas.drawCircle(Offset(size / 2 + 1, size / 2 + 2), size * 0.42, shadowPaint);
+        canvas.drawCircle(Offset(size / 2, size / 2), size * 0.42, paint);
+        final innerPaint = Paint()..color = Colors.white;
+        canvas.drawCircle(Offset(size / 2, size / 2), size * 0.22, innerPaint);
+        final path = Path()
+          ..moveTo(size * 0.38, size * 0.82)
+          ..lineTo(size / 2, size * 1.15)
+          ..lineTo(size * 0.62, size * 0.82)
+          ..close();
+        canvas.drawPath(path, paint);
 
-    final image = await recorder.endRecording().toImage(size, (size * 1.4).toInt());
-    final bytes = await image.toByteData(format: ui.ImageByteFormat.png);
-    await addImage(name, bytes!.buffer.asUint8List());
+        final image = await recorder.endRecording().toImage(size, (size * 1.4).toInt());
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      },
+    );
+    await addImage(name, bytes);
   }
 
   Future<Symbol> addMarker({
@@ -194,7 +265,7 @@ class MapAnnotationManager {
       textSize: size,
       textColor: color,
       textAnchor: anchor ?? 'center',
-      iconImage: '', // ✅ fix: 'none' → '' (MapLibre cherche une image "none" qui n'existe pas)
+      iconImage: '',
       zIndex: 1,
     );
     final symbol = await controller.addSymbol(options);
