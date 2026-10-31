@@ -40,7 +40,7 @@ class NavigationScreen extends StatefulWidget {
 }
 
 class _NavigationScreenState extends State<NavigationScreen>
-    with TickerProviderStateMixin {
+    with TickerProviderStateMixin, WidgetsBindingObserver {
   MapLibreMapController? _mapController;
   MapAnnotationManager? _annotationManager;
   bool _styleLoaded = false;
@@ -70,6 +70,9 @@ class _NavigationScreenState extends State<NavigationScreen>
   DateTime _hudNow = DateTime.now();
   double? _currentHeading;
   Timer? _clockTimer;
+  final ValueNotifier<DateTime> _hudClock = ValueNotifier(DateTime.now());
+  final ValueNotifier<double?> _headingNotifier = ValueNotifier(null);
+  final ValueNotifier<bool> _isBackgrounded = ValueNotifier(false);
 
   int _segmentActif = 0;
 
@@ -146,6 +149,7 @@ class _NavigationScreenState extends State<NavigationScreen>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
 
     _panelController = AnimationController(
       vsync: this,
@@ -167,7 +171,10 @@ class _NavigationScreenState extends State<NavigationScreen>
     _loadSettings();
     _initialiserNavigation();
     _clockTimer = Timer.periodic(const Duration(minutes: 1), (_) {
-      if (mounted) setState(() => _hudNow = DateTime.now());
+      if (mounted && !_isBackgrounded.value) {
+        _hudNow = DateTime.now();
+        _hudClock.value = _hudNow;
+      }
     });
     GuideService().start();
     WidgetsBinding.instance.addPostFrameCallback((_) {
@@ -635,10 +642,11 @@ Future<void> _placerMarqueurs() async {
       _remainingMinutes = snapshot.remainingMinutes;
       _remainingMeters = snapshot.remainingMeters;
       _hasArrived = snapshot.hasArrived;
-      if (snapshot.bearing != null && snapshot.bearing! >= 0) {
-        _currentHeading = snapshot.bearing;
-      }
     });
+    if (snapshot.bearing != null && snapshot.bearing! >= 0) {
+      _currentHeading = snapshot.bearing;
+      _headingNotifier.value = _currentHeading;
+    }
 
     if (snapshot.hasArrived) {
       _onArrived();
@@ -766,6 +774,24 @@ Future<void> _placerMarqueurs() async {
   void _toggleRecenter() {
     setState(() => _autoRecenter = !_autoRecenter);
     _navService.toggleRecenter();
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+    final backgrounded = state == AppLifecycleState.paused ||
+        state == AppLifecycleState.inactive ||
+        state == AppLifecycleState.detached;
+    _isBackgrounded.value = backgrounded;
+    if (backgrounded) {
+      _pulseController.stop();
+      _stationPulseTimer?.cancel();
+      return;
+    }
+    if (_animationsAllowed) {
+      _pulseController.repeat(reverse: true);
+      _startStationPulse();
+    }
   }
 
   @override
@@ -1018,31 +1044,39 @@ Future<void> _placerMarqueurs() async {
             top: MediaQuery.of(context).padding.top + 68,
             left: ExplorerTheme.mapPanelHorizontal,
             right: ExplorerTheme.mapPanelHorizontal,
-            child: Row(
-              children: [
-                _buildHudChip(
-                  icon: Icons.access_time_rounded,
-                  label: '${_hudNow.hour.toString().padLeft(2, '0')}:${_hudNow.minute.toString().padLeft(2, '0')}',
-                ),
-                const SizedBox(width: 8),
-                Expanded(
-                  child: _buildHudChip(
-                    icon: Icons.wb_cloudy_rounded,
-                    label: _weatherHud == null
-                        ? 'Météo ···'
-                        : '${_weatherHud!.emoji} ${_weatherHud!.temperatureLabel}',
-                    tooltip: _weatherHud?.description ?? 'Météo indisponible',
-                  ),
-                ),
-                const SizedBox(width: 8),
-                _buildHudChip(
-                  icon: Icons.navigation_rounded,
-                  label: _currentHeading == null
-                      ? '--°'
-                      : '${_currentHeading!.round()}°',
-                  heading: _currentHeading,
-                ),
-              ],
+            child: ValueListenableBuilder<DateTime>(
+              valueListenable: _hudClock,
+              builder: (context, now, _) {
+                return Row(
+                  children: [
+                    _buildHudChip(
+                      icon: Icons.access_time_rounded,
+                      label: '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}',
+                    ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: _buildHudChip(
+                        icon: Icons.wb_cloudy_rounded,
+                        label: _weatherHud == null
+                            ? 'Météo ···'
+                            : '${_weatherHud!.emoji} ${_weatherHud!.temperatureLabel}',
+                        tooltip: _weatherHud?.description ?? 'Météo indisponible',
+                      ),
+                    ),
+                    const SizedBox(width: 8),
+                    ValueListenableBuilder<double?>(
+                      valueListenable: _headingNotifier,
+                      builder: (context, heading, _) {
+                        return _buildHudChip(
+                          icon: Icons.navigation_rounded,
+                          label: heading == null ? '--°' : '${heading.round()}°',
+                          heading: heading,
+                        );
+                      },
+                    ),
+                  ],
+                );
+              },
             ),
           ),
 
@@ -1583,6 +1617,7 @@ Future<void> _placerMarqueurs() async {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _isDisposed = true;
     _avatarTimer?.cancel();
     _stationPulseTimer?.cancel();
@@ -1591,7 +1626,10 @@ Future<void> _placerMarqueurs() async {
     _navService.stopNavigation();
     _panelController.dispose();
     _pulseController.dispose();
-    _mapController?.dispose();
+    _hudClock.dispose();
+    _headingNotifier.dispose();
+    _isBackgrounded.dispose();
+    _mapController = null; // le widget MapLibreMap libère déjà le contrôleur
     super.dispose();
   }
 }
