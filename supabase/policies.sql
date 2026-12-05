@@ -1,3 +1,7 @@
+-- ⚠️ Fichier historique : les policies faisant foi sont désormais dans
+-- supabase/migrations/20260820000000_initial_schema.sql (appliquées avec le
+-- schéma restauré). Ce fichier est conservé pour référence.
+--
 -- Review the deployed schema before applying this file.
 -- Assumption: chauffeurs.id and chauffeur_id columns are UUIDs equal to
 -- auth.uid(). The Flutter app writes those identifiers from the signed-in
