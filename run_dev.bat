@@ -7,6 +7,7 @@ set ENV_FILE=%PROJECT_DIR%.env.dev
 set SUPABASE_URL=
 set SUPABASE_ANON_KEY=
 set GOOGLE_MAPS_API_KEY=
+set MAPTILER_API_KEY=
 
 if exist "%ENV_FILE%" (
     for /f "usebackq tokens=*" %%a in ("%ENV_FILE%") do (
@@ -18,6 +19,7 @@ if exist "%ENV_FILE%" (
                 if /i "%%b"=="SUPABASE_PUBLISHABLE_KEY" set SUPABASE_ANON_KEY=%%c
                 if /i "%%b"=="SUPABASE_ANON_KEY" set SUPABASE_ANON_KEY=%%c
                 if /i "%%b"=="GOOGLE_MAPS_API_KEY" set GOOGLE_MAPS_API_KEY=%%c
+                if /i "%%b"=="MAPTILER_API_KEY" set MAPTILER_API_KEY=%%c
             )
         )
     )
@@ -25,9 +27,9 @@ if exist "%ENV_FILE%" (
     echo Fichier .env.dev introuvable, utilisation des valeurs par defaut.
 )
 
-cd /d "%PROJECT_DIR%transitci"
+cd /d "%PROJECT_DIR%"
 
 flutter run ^
   --dart-define=SUPABASE_URL=%SUPABASE_URL% ^
-  --dart-define=SUPABASE_ANON_KEY=%SUPABASE_ANON_KEY% ^
-  --dart-define=GOOGLE_MAPS_API_KEY=%GOOGLE_MAPS_API_KEY%
+  --dart-define=SUPABASE_PUBLISHABLE_KEY=%SUPABASE_ANON_KEY% ^
+  --dart-define=MAPTILER_API_KEY=%MAPTILER_API_KEY%

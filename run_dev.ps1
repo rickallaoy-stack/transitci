@@ -11,7 +11,8 @@ $ProjectDir = $PSScriptRoot
 $EnvFile = Join-Path $ProjectDir ".env.dev"
 
 $SupabaseUrl = $env:SUPABASE_URL
-$SupabaseAnonKey = $env:SUPABASE_ANON_KEY
+$SupabaseAnonKey = $env:SUPABASE_PUBLISHABLE_KEY
+if (-not $SupabaseAnonKey) { $SupabaseAnonKey = $env:SUPABASE_ANON_KEY }
 $MapTilerApiKey = $env:MAPTILER_API_KEY
 $OpenWeatherApiKey = $env:OPENWEATHER_API_KEY
 
@@ -49,7 +50,7 @@ if ($Device) {
 }
 $argsList += @(
     "--dart-define=SUPABASE_URL=$SupabaseUrl",
-    "--dart-define=SUPABASE_ANON_KEY=$SupabaseAnonKey",
+    "--dart-define=SUPABASE_PUBLISHABLE_KEY=$SupabaseAnonKey",
     "--dart-define=MAPTILER_API_KEY=$MapTilerApiKey",
     "--dart-define=OPENWEATHER_API_KEY=$OpenWeatherApiKey"
 )
