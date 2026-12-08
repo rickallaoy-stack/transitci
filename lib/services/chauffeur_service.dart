@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 class ChauffeurService {
@@ -80,6 +81,61 @@ class ChauffeurService {
         .from('vehicules_live')
         .delete()
         .eq('chauffeur_id', _chauffeurId);
+  }
+
+  /// Nettoie l'état serveur avant une déconnexion : supprime la position live
+  /// et clôt toutes les sessions de service restées ouvertes (fin = null).
+  ///
+  /// À appeler AVANT `auth.signOut()` : après la déconnexion, la RLS empêche
+  /// toute écriture. Les erreurs sont volontairement non bloquantes.
+  Future<void> arreterProprement() async {
+    final user = _client.auth.currentUser;
+    if (user == null) return;
+    final id = user.id;
+
+    try {
+      await _client.from('vehicules_live').delete().eq('chauffeur_id', id);
+    } catch (e) {
+      debugPrint('⚠️ Nettoyage vehicules_live: $e');
+    }
+
+    try {
+      await _client
+          .from('sessions_service')
+          .update({'fin': DateTime.now().toIso8601String()})
+          .eq('chauffeur_id', id)
+          .filter('fin', 'is', null);
+    } catch (e) {
+      debugPrint('⚠️ Clôture sessions_service: $e');
+    }
+  }
+
+  // ---------- Profil chauffeur ----------
+
+  /// Fiche `chauffeurs` de l'utilisateur connecté, ou `null` s'il n'en a pas.
+  /// Sert de garde de rôle : un compte sans fiche ne peut pas publier.
+  Future<Map<String, dynamic>?> profilChauffeur() async {
+    final data = await _client
+        .from('chauffeurs')
+        .select('id, nom, telephone, type_vehicule, est_actif')
+        .eq('id', _chauffeurId)
+        .maybeSingle();
+    return data;
+  }
+
+  /// Crée la fiche du chauffeur connecté. L'id est toujours `auth.uid()`,
+  /// ce qui satisfait la policy `chauffeurs_insert_self`.
+  Future<void> creerProfilChauffeur({
+    required String nom,
+    required String telephone,
+    String? typeVehicule,
+  }) async {
+    await _client.from('chauffeurs').insert({
+      'id': _chauffeurId,
+      'nom': nom,
+      'telephone': telephone,
+      'type_vehicule': typeVehicule,
+    });
   }
 
   // ---------- Statistiques (lecture ponctuelle) ----------

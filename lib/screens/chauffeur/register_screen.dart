@@ -48,23 +48,23 @@ class _RegisterScreenState extends State<RegisterScreen> {
 
       final user = res.user;
       if (user == null) {
-        message = 'Inscription initiée. Vérifiez votre e-mail ou SMS.';
+        message = 'Inscription impossible : le compte n\'a pas été créé.';
+      } else if (res.session == null) {
+        message = 'Inscription réussie. Vérifiez votre e-mail ou SMS, '
+            'puis connectez-vous.';
+        success = true;
       } else {
-        message = 'Inscription réussie ! Connectez-vous.';
+        message = 'Inscription réussie ! Vous pouvez vous connecter.';
+        success = true;
       }
-      success = true;
 
-      // Insert minimal chauffeur profile (best-effort)
-      try {
-        await Supabase.instance.client.from('chauffeurs').insert({
-          'id': user?.id ?? phone,
-          'nom': name,
-          'telephone': phone,
-          'created_at': DateTime.now().toIso8601String(),
-        });
-      } catch (_) {}
+      // La fiche `chauffeurs` est volontairement créée au premier login
+      // (id = auth.uid()), et non ici : quand la confirmation e-mail est
+      // active, il n'y a pas encore de session et la RLS refuserait l'insert.
+    } on AuthException catch (e) {
+      message = e.message;
     } catch (e) {
-      message = e is AuthException ? e.message : e.toString();
+      message = 'Inscription impossible : $e';
     }
 
     if (!mounted) return;

@@ -11,14 +11,19 @@ class HomeScreen extends StatefulWidget {
   State<HomeScreen> createState() => _HomeScreenState();
 }
 
-class _HomeScreenState extends State<HomeScreen> {
+class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   final supabase = Supabase.instance.client;
   final ChauffeurService _service = ChauffeurService();
 
   bool _enService = false;
   bool _chargementInitial = true;
+  bool _envoiEnCours = false;
   String? _ligneSelectionnee;
   Timer? _gpsTimer;
+
+  /// Incrémenté à chaque arrêt (ou dispose) : un envoi GPS encore en vol
+  /// devient obsolète et ne doit pas recréer la ligne supprimée.
+  int _generation = 0;
 
   List<Map<String, dynamic>> _lignes = [];
   List<Map<String, dynamic>> _activitesRecentes = [];
@@ -34,6 +39,7 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _initialiser();
   }
 
@@ -114,17 +120,19 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _demarrerService() async {
+    if (_enService || _gpsTimer != null) return;
+
     final permissionOk = await _demanderPermissionGPS();
     if (!permissionOk) return;
 
     try {
       await _service.demarrerSession(_ligneSelectionnee!);
+      _generation++;
       await _envoyerPosition();
 
-      _gpsTimer = Timer.periodic(const Duration(seconds: 10), (_) {
-        _envoyerPosition();
-      });
+      _demarrerTimerGps();
 
+      if (!mounted) return;
       setState(() => _enService = true);
     } catch (e) {
       if (!mounted) return;
@@ -132,17 +140,29 @@ class _HomeScreenState extends State<HomeScreen> {
     }
   }
 
+  void _demarrerTimerGps() {
+    _gpsTimer?.cancel();
+    _gpsTimer = Timer.periodic(const Duration(seconds: 10), (_) {
+      _envoyerPosition();
+    });
+  }
+
   Future<void> _arreterService() async {
+    // Invalide un éventuel envoi en cours avant de supprimer la ligne.
+    _generation++;
     _gpsTimer?.cancel();
     _gpsTimer = null;
 
     try {
-      await _service.supprimerPosition();
+      // Position + toutes les sessions ouvertes (pas seulement la session
+      // courante, qui peut être perdue si l'app a redémarré).
+      await _service.arreterProprement();
       await _service.arreterSession();
     } catch (e) {
       debugPrint('Erreur arrêt service: $e');
     }
 
+    if (!mounted) return;
     setState(() => _enService = false);
     await _chargerStats();
   }
@@ -177,12 +197,22 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   Future<void> _envoyerPosition() async {
+    // Anti-chevauchement : si l'acquisition GPS précédente n'est pas terminée,
+    // on saute ce tick plutôt que d'empiler les requêtes.
+    if (_envoiEnCours) return;
+    _envoiEnCours = true;
+    final generation = _generation;
+
     try {
       final position = await Geolocator.getCurrentPosition(
         locationSettings: const LocationSettings(
           accuracy: LocationAccuracy.high,
+          timeLimit: Duration(seconds: 8),
         ),
       );
+
+      // Le service a été arrêté pendant l'acquisition : on n'écrit pas.
+      if (generation != _generation) return;
 
       await _service.envoyerPosition(
         ligneId: _ligneSelectionnee!,
@@ -192,6 +222,8 @@ class _HomeScreenState extends State<HomeScreen> {
       );
     } catch (e) {
       debugPrint('Erreur envoi position: $e');
+    } finally {
+      _envoiEnCours = false;
     }
   }
 
@@ -212,8 +244,40 @@ class _HomeScreenState extends State<HomeScreen> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    super.didChangeAppLifecycleState(state);
+
+    // En arrière-plan on ne supprime PAS la position et on ne clôt PAS la
+    // session : le chauffeur reste visible sur la carte. On suspend seulement
+    // l'envoi pour ne pas empiler des requêtes inutiles.
+    if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      _gpsTimer?.cancel();
+      _gpsTimer = null;
+      return;
+    }
+
+    if (state == AppLifecycleState.resumed && _enService && _gpsTimer == null) {
+      _demarrerTimerGps();
+      _envoyerPosition();
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _generation++;
     _gpsTimer?.cancel();
+    _gpsTimer = null;
+
+    // Nettoyage au mieux : dispose() ne peut pas attendre. Si le service
+    // tournait encore (route remplacée sans arrêt explicite), on supprime la
+    // position et on clôt les sessions ; sans utilisateur connecté, la méthode
+    // ne fait rien.
+    if (_enService) {
+      unawaited(_service.arreterProprement());
+    }
+
     _activitesSub?.cancel();
     _trajetsSub?.cancel();
     super.dispose();

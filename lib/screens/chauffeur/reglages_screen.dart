@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../services/chauffeur_service.dart';
+
 class ReglagesScreen extends StatelessWidget {
   const ReglagesScreen({super.key});
 
@@ -24,6 +26,10 @@ class ReglagesScreen extends StatelessWidget {
     );
 
     if (confirme == true) {
+      // Supprime la position live et clôt les sessions AVANT signOut :
+      // après la déconnexion, la RLS interdit toute écriture.
+      await ChauffeurService().arreterProprement();
+
       await Supabase.instance.client.auth.signOut();
       if (context.mounted) {
         Navigator.pushNamedAndRemoveUntil(
