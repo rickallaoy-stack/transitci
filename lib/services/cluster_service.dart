@@ -4,6 +4,11 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 import '../models/gare.dart';
 import '../models/ligne.dart';
 
+/// Une gare (ou un arrêt) affichable sur la carte d'accueil.
+///
+/// Les doublons (une même gare desservie par plusieurs lignes) sont fusionnés
+/// par [ClusterService.construireItems] : [ligneNom] regroupe alors les lignes
+/// concernées et [prix] retient le tarif le plus bas.
 class ArretClusterItem {
   ArretClusterItem({
     required LatLng position,
@@ -22,31 +27,71 @@ class ArretClusterItem {
   final LatLng _position;
 
   LatLng get location => _position;
+
+  /// Identifiant stable, utilisé comme `id` de la feature GeoJSON.
+  String get id {
+    final slug = nom
+        .toLowerCase()
+        .replaceAll(RegExp(r'[^a-z0-9]+'), '-')
+        .replaceAll(RegExp(r'^-+|-+$'), '');
+    return 'gare-${slug.isEmpty ? 'arret' : slug}-'
+        '${_position.latitude.toStringAsFixed(4)}-'
+        '${_position.longitude.toStringAsFixed(4)}';
+  }
 }
 
+/// Prépare les gares à afficher et prévient l'écran quand la liste visible
+/// change (déplacement ou zoom de la caméra).
+///
+/// Le rendu n'utilise plus un `Symbol` par gare : l'écran pousse une seule
+/// `FeatureCollection` GeoJSON dans une source MapLibre. C'est ce qui évite
+/// les centaines d'appels `addSymbol`/`removeSymbol` qui saturaient la carte
+/// et faisaient planter l'application au rafraîchissement.
 class ClusterService {
   static const int _maxLignesCarte = 80;
   static const int _maxArretsParLigne = 20;
   static const int _maxItemsCarte = 1200;
 
-  static Function(Set<Symbol>)? _onMarkersUpdated;
+  /// Nombre maximum de gares envoyées à MapLibre selon le zoom.
+  /// En dessous de 12, on garde la carte lisible et légère.
+  static int _plafondPourZoom(double zoom) {
+    if (zoom < 11) return 180;
+    if (zoom < 12.5) return 260;
+    if (zoom < 15) return 450;
+    return 650;
+  }
+
+  static Function(List<ArretClusterItem>)? _onItemsUpdated;
   static CameraPosition? _cameraPosition;
   static List<ArretClusterItem> _items = const [];
-  static final Map<String, ArretClusterItem> _symbolIdToItem = {};
+  static List<dynamic> _arretsSupabase = const [];
+  static List<Ligne> _lignes = const [];
+  static bool _initialise = false;
+
+  /// Vrai dès qu'une première liste de gares a été poussée vers la carte.
+  static bool get estInitialise => _initialise;
 
   static void initialiser({
-    required Function(Set<Symbol>) onMarkersUpdated,
+    required Function(List<ArretClusterItem>) onItemsUpdated,
     required List<Ligne> lignes,
     List<dynamic> arretsSupabase = const [],
   }) {
-    _onMarkersUpdated = onMarkersUpdated;
+    _onItemsUpdated = onItemsUpdated;
+    _lignes = lignes;
+    _arretsSupabase = arretsSupabase;
+    _initialise = true;
     _items = construireItems(lignes: lignes, arretsSupabase: arretsSupabase);
-    _symbolIdToItem.clear();
     _mettreAJourMarqueurs();
   }
 
-  static ArretClusterItem? itemForSymbolId(String id) {
-    return _symbolIdToItem[id];
+  /// Recalcule les gares quand de nouvelles lignes arrivent (cache puis réseau)
+  /// sans attendre un déplacement de la caméra.
+  static void mettreAJourLignes(List<Ligne> lignes) {
+    if (!_initialise) return;
+    if (identical(lignes, _lignes)) return;
+    _lignes = lignes;
+    _items = construireItems(lignes: lignes, arretsSupabase: _arretsSupabase);
+    _mettreAJourMarqueurs();
   }
 
   static void mettreAJourCamera(CameraPosition position) {
@@ -61,17 +106,48 @@ class ClusterService {
     required List<Ligne> lignes,
     List<dynamic> arretsSupabase = const [],
   }) {
-    final items = <ArretClusterItem>[];
+    final parCle = <String, _GareAccumulee>{};
 
+    void ajouter({
+      required double latitude,
+      required double longitude,
+      required String nom,
+      required TransportType type,
+      required String ligne,
+      required int prix,
+      required bool terminus,
+    }) {
+      if (parCle.length >= _maxItemsCarte) return;
+      if (!_positionValide(latitude, longitude)) return;
+
+      final libelle = nom.trim().isEmpty ? 'Gare' : nom.trim();
+      // 3 décimales ≈ 110 m : assez large pour fusionner les doublons de
+      // coordonnées d'une même gare, assez fin pour ne pas mélanger deux gares.
+      final cle =
+          '${libelle.toLowerCase()}|'
+          '${latitude.toStringAsFixed(3)}|'
+          '${longitude.toStringAsFixed(3)}';
+      final existante = parCle[cle];
+      if (existante == null) {
+        parCle[cle] = _GareAccumulee(
+          position: LatLng(latitude, longitude),
+          nom: libelle,
+          type: type,
+          ligne: ligne,
+          prix: prix,
+          estTerminus: terminus,
+        );
+      } else {
+        existante.fusionner(ligne: ligne, prix: prix, terminus: terminus);
+      }
+    }
+
+    // Équilibrage entre types : on évite qu'un type (les woro-woro) sature la
+    // carte avant que les SOTRA n'aient la moindre chance d'apparaître.
     final parType = <TransportType, List<Ligne>>{};
     for (final ligne in lignes) {
       parType.putIfAbsent(ligne.type, () => []).add(ligne);
     }
-
-    debugPrint(
-      '📊 Lignes par type avant troncature: '
-      '${parType.map((k, v) => MapEntry(k.name, v.length))}',
-    );
 
     final typesPresents = parType.keys.toList();
     final lignesEquilibrees = <Ligne>[];
@@ -90,191 +166,140 @@ class ClusterService {
       index++;
     }
 
-    debugPrint(
-      '📊 Lignes retenues après équilibrage (${lignesEquilibrees.length}): '
-      '${lignesEquilibrees.fold<Map<String, int>>({}, (m, l) {
-        m[l.type.name] = (m[l.type.name] ?? 0) + 1;
-        return m;
-      })}',
-    );
-
     for (final ligne in lignesEquilibrees) {
-      if (items.length >= _maxItemsCarte) break;
-      items.add(
-        ArretClusterItem(
-          position: LatLng(
-            ligne.terminusDepart.latitude,
-            ligne.terminusDepart.longitude,
-          ),
-          nom: ligne.terminusDepart.nom,
-          type: ligne.type,
-          ligneNom: ligne.nom,
-          prix: ligne.prix,
-          estTerminus: true,
-        ),
-      );
+      if (parCle.length >= _maxItemsCarte) break;
 
-      items.add(
-        ArretClusterItem(
-          position: LatLng(
-            ligne.terminusArrivee.latitude,
-            ligne.terminusArrivee.longitude,
-          ),
-          nom: ligne.terminusArrivee.nom,
-          type: ligne.type,
-          ligneNom: ligne.nom,
-          prix: ligne.prix,
-          estTerminus: true,
-        ),
+      ajouter(
+        latitude: ligne.terminusDepart.latitude,
+        longitude: ligne.terminusDepart.longitude,
+        nom: ligne.terminusDepart.nom,
+        type: ligne.type,
+        ligne: ligne.nom,
+        prix: ligne.prix,
+        terminus: true,
+      );
+      ajouter(
+        latitude: ligne.terminusArrivee.latitude,
+        longitude: ligne.terminusArrivee.longitude,
+        nom: ligne.terminusArrivee.nom,
+        type: ligne.type,
+        ligne: ligne.nom,
+        prix: ligne.prix,
+        terminus: true,
       );
 
       for (final arret in ligne.arretsPossibles.take(_maxArretsParLigne)) {
-        if (items.length >= _maxItemsCarte) break;
-        items.add(
-          ArretClusterItem(
-            position: LatLng(arret.latitude, arret.longitude),
-            nom: arret.nom,
-            type: ligne.type,
-            ligneNom: ligne.nom,
-            prix: ligne.prix,
-            estTerminus: false,
-          ),
+        ajouter(
+          latitude: arret.latitude,
+          longitude: arret.longitude,
+          nom: arret.nom,
+          type: ligne.type,
+          ligne: ligne.nom,
+          prix: ligne.prix,
+          terminus: false,
         );
       }
     }
 
     for (final arret in arretsSupabase) {
-      if (items.length >= _maxItemsCarte) break;
       try {
-        items.add(
-          ArretClusterItem(
-            position: LatLng(
-              (arret['latitude'] as num).toDouble(),
-              (arret['longitude'] as num).toDouble(),
-            ),
-            nom: arret['nom']?.toString() ?? 'Arrêt',
-            type: TransportType.sotra,
-            ligneNom: arret['ligne']?.toString() ?? '',
-            prix: int.tryParse(arret['prix']?.toString() ?? '') ?? 200,
-            estTerminus: false,
-          ),
+        ajouter(
+          latitude: (arret['latitude'] as num).toDouble(),
+          longitude: (arret['longitude'] as num).toDouble(),
+          nom: arret['nom']?.toString() ?? 'Arrêt',
+          type: TransportType.sotra,
+          ligne: arret['ligne']?.toString() ?? '',
+          prix: int.tryParse(arret['prix']?.toString() ?? '') ?? 200,
+          terminus: false,
         );
       } catch (_) {}
     }
 
-    return items;
+    final items = parCle.values.map((g) => g.toItem()).toList();
+    // Les terminus passent en premier : ils sont prioritaires pour l'affichage
+    // des libellés et pour le plafonnement par zoom.
+    items.sort((a, b) {
+      if (a.estTerminus != b.estTerminus) return a.estTerminus ? -1 : 1;
+      return a.nom.toLowerCase().compareTo(b.nom.toLowerCase());
+    });
+
+    debugPrint(
+      '📍 Gares cartographiées : ${items.length} '
+      '(depuis ${lignesEquilibrees.length} lignes, '
+      '${arretsSupabase.length} arrêts Supabase)',
+    );
+    return List<ArretClusterItem>.unmodifiable(items);
   }
 
-  static void _mettreAJourMarqueurs() async {
-    if (_onMarkersUpdated == null) return;
+  static bool _positionValide(double lat, double lon) {
+    if (!lat.isFinite || !lon.isFinite) return false;
+    if (lat.abs() > 90 || lon.abs() > 180) return false;
+    return !(lat == 0 && lon == 0);
+  }
 
-    final zoom = _cameraPosition?.zoom ?? 13;
+  static void _mettreAJourMarqueurs() {
+    final callback = _onItemsUpdated;
+    if (callback == null || !_initialise) return;
+
     final center = _cameraPosition?.target;
+    final zoom = _cameraPosition?.zoom ?? 14;
 
-    final itemsFiltres = center == null
-        ? _items
-        : _items.where((item) {
-            final rayon = zoom < 11
-                ? 0.3
-                : zoom < 13
-                    ? 0.15
-                    : 0.08;
-            return (item.location.latitude - center.latitude).abs() <= rayon &&
-                (item.location.longitude - center.longitude).abs() <= rayon;
-          }).toList();
-
-    final symbols = <Symbol>{};
-
-    if (zoom >= 14) {
-      for (final item in itemsFiltres.take(150)) {
-        symbols.add(_marqueurIndividuel(item));
-      }
-    } else {
-      final groupes = _construireGroupes(zoom, itemsFiltres.take(300).toList());
-      for (final g in groupes) {
-        symbols.add(_marqueurGroupe(g));
-      }
+    var visibles = _items;
+    if (center != null) {
+      final distances = <ArretClusterItem, double>{
+        for (final item in _items) item: _distance(item.location, center),
+      };
+      final tries = List<ArretClusterItem>.of(_items);
+      tries.sort((a, b) {
+        // Les terminus restent prioritaires pour le placement des libellés.
+        if (a.estTerminus != b.estTerminus) return a.estTerminus ? -1 : 1;
+        return distances[a]!.compareTo(distances[b]!);
+      });
+      visibles = tries;
     }
 
-    _onMarkersUpdated!.call(symbols);
-  }
-
-  static List<_ClusterGroup> _construireGroupes(
-      double zoom, List<ArretClusterItem> items) {
-    final groupes = <_ClusterGroup>[];
-    final seuil = zoom < 10
-        ? 0.08
-        : zoom < 12
-            ? 0.04
-            : 0.015;
-
-    for (final item in items) {
-      _ClusterGroup? groupeTrouve;
-      for (final groupe in groupes) {
-        final distance = _distance(groupe.position, item.location);
-        if (distance <= seuil) {
-          groupeTrouve = groupe;
-          break;
-        }
-      }
-
-      if (groupeTrouve == null) {
-        groupes.add(_ClusterGroup(items: [item], position: item.location));
-      } else {
-        groupeTrouve.items.add(item);
-      }
-    }
-
-    return groupes;
+    callback(visibles.take(_plafondPourZoom(zoom)).toList(growable: false));
   }
 
   static double _distance(LatLng a, LatLng b) {
     return ((a.latitude - b.latitude).abs() +
         (a.longitude - b.longitude).abs());
   }
-
-  static Symbol _marqueurIndividuel(ArretClusterItem item) {
-    final imageName = switch (item.type) {
-      TransportType.woroWoro => 'circle_orange',
-      TransportType.gbaka    => 'circle_green',
-      TransportType.sotra    => 'circle_blue',
-      TransportType.yango    => 'circle_yellow',
-    };
-    final symbolId =
-        '${item.nom}_${item.location.latitude.toStringAsFixed(4)}_${item.location.longitude.toStringAsFixed(4)}';
-    _symbolIdToItem[symbolId] = item;
-    return Symbol(
-      symbolId,
-      SymbolOptions(
-        geometry: item.location,
-        iconImage: imageName,
-        iconSize: 0.75,
-        zIndex: 1,
-      ),
-    );
-  }
-
-  static Symbol _marqueurGroupe(_ClusterGroup groupe) {
-    final count = groupe.items.length;
-
-    return Symbol(
-      'cluster_${count}_'
-      '${groupe.position.latitude.toStringAsFixed(4)}_'
-      '${groupe.position.longitude.toStringAsFixed(4)}',
-      SymbolOptions(
-        geometry: groupe.position,
-        iconImage: 'cluster_$count',
-        iconSize: 1.0,
-        zIndex: 2,
-      ),
-    );
-  }
-
 }
 
-class _ClusterGroup {
-  _ClusterGroup({required this.items, required this.position});
+class _GareAccumulee {
+  _GareAccumulee({
+    required this.position,
+    required this.nom,
+    required this.type,
+    required String ligne,
+    required this.prix,
+    required this.estTerminus,
+  }) : lignes = <String>{if (ligne.isNotEmpty) ligne};
 
-  final List<ArretClusterItem> items;
   final LatLng position;
+  final String nom;
+  final TransportType type;
+  final Set<String> lignes;
+  int prix;
+  bool estTerminus;
+
+  void fusionner({
+    required String ligne,
+    required int prix,
+    required bool terminus,
+  }) {
+    if (ligne.isNotEmpty && lignes.length < 4) lignes.add(ligne);
+    if (prix > 0 && (this.prix <= 0 || prix < this.prix)) this.prix = prix;
+    estTerminus = estTerminus || terminus;
+  }
+
+  ArretClusterItem toItem() => ArretClusterItem(
+    position: position,
+    nom: nom,
+    type: type,
+    ligneNom: lignes.isEmpty ? '' : lignes.join(' · '),
+    prix: prix,
+    estTerminus: estTerminus,
+  );
 }

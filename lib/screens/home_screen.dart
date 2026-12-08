@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:math' show Point;
 import 'dart:ui' as ui;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -10,9 +11,11 @@ import 'home/home_map_controls.dart';
 import 'home/home_map_view.dart';
 import 'home/home_overlays.dart';
 import 'passager/profile_screen.dart';
+import '../core/gares_map_layer.dart';
 import '../core/map_annotation_manager.dart';
 import '../services/cluster_service.dart';
 import '../services/location_service.dart';
+import '../services/offline_cache_service.dart';
 import '../services/supabase_service.dart';
 import '../services/gtfs_loader.dart';
 import '../widgets/signaler_arret_widget.dart';
@@ -64,6 +67,7 @@ class _HomeScreenState extends State<HomeScreen>
   String? _destNom;
   bool _isLoading = true;
   bool _isSearching = false;
+  bool _rechercheActive = false;
   bool _nightMode = false;
   String? _mapStyleString;
   String? _errorMessage;
@@ -71,10 +75,8 @@ class _HomeScreenState extends State<HomeScreen>
   Timer? _loadingTimeout;
 
   // ── Markers MapLibre ────────────────────────────────────────────
-  final Map<String, Symbol> _clusterSymbols = {};
+  GaresMapLayer? _garesLayer;
   final Map<String, Symbol> _overlaySymbols = {};
-  final Map<String, ArretClusterItem> _symbolItemMap = {};
-  final Set<String> _registeredClusterImages = {};
 
   // ── Timers & streams ────────────────────────────────────────────
   Timer? _vehiculeTimer;
@@ -89,6 +91,7 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Données ─────────────────────────────────────────────────────
   List<ArretSignale> _arretsSignales = [];
   List<Ligne> _lignesActives = [];
+  List<Ligne> _lignesReseau = const [];
 
   // ── Icônes ──────────────────────────────────────────────────────
   Uint8List? _iconUserPosition;
@@ -217,9 +220,8 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Chargement style MapLibre ────────────────────────────────────
 
   Future<void> _onStyleLoaded() async {
-    _registeredClusterImages.clear();
-    _clusterSymbols.clear();
     _overlaySymbols.clear();
+    _garesLayer = null;
     setState(() => _styleLoaded = false);
 
     if (_iconUserPosition == null || _iconUserPositionPulse == null) {
@@ -240,6 +242,14 @@ class _HomeScreenState extends State<HomeScreen>
       await _annotationManager!.addPinImage('pin_depart', const Color(0xFF00C896));
       await _annotationManager!.addPinImage('pin_destination', const Color(0xFFFF6B2B));
 
+      // Couches natives des gares : une source GeoJSON + 4 couches, bien plus
+      // légères que des centaines de Symbol et sans surcharge au refresh.
+      final controller = _mapController;
+      if (controller != null) {
+        _garesLayer = GaresMapLayer(controller, isNight: _isNight);
+        await _garesLayer!.install();
+      }
+
       if (!_styleReadyCompleter.isCompleted) _styleReadyCompleter.complete();
       setState(() => _styleLoaded = true);
 
@@ -258,6 +268,19 @@ class _HomeScreenState extends State<HomeScreen>
       }
 
       await _updateUserMarker();
+
+      // Afficher les gares dès que le style est prêt, même si le GPS attend
+      // encore la permission ou si le réseau n'a pas répondu : les lignes
+      // embarquées (GTFS/mock) suffisent à remplir la carte.
+      if (_lignesActives.isEmpty) {
+        _recalculerLignes(source: 'démarrage');
+      }
+      if (!ClusterService.estInitialise) {
+        ClusterService.initialiser(
+          onItemsUpdated: _onClusterItemsUpdated,
+          lignes: _lignesActives,
+        );
+      }
       ClusterService.onCameraIdle();
       await _chargerArretsSignales();
       await _chargerVehiculesLive();
@@ -281,12 +304,24 @@ class _HomeScreenState extends State<HomeScreen>
     try {
       await GtfsLoader.instance.initialize();
       debugPrint('✅ GTFS chargé : ${GtfsLoader.instance.lignes.length} lignes');
+      // Les gares GTFS apparaissent dès que le fichier est prêt, sans attendre
+      // la position GPS ni la réponse réseau.
+      if (mounted) _recalculerLignes(source: 'gtfs');
     } catch (e) {
       debugPrint('⚠️ GTFS erreur : $e');
     }
   }
 
   Future<void> _chargerLignesSupabase() async {
+    // 1) Affichage immédiat du cache Hive : la carte est utilisable hors ligne
+    //    sans attendre l'expiration des timeouts réseau.
+    final cached = OfflineCacheService.instance.readLignes();
+    if (cached.isNotEmpty) {
+      _appliquerLignes(cached, source: 'cache');
+    }
+
+    // 2) Rafraîchissement réseau (SupabaseService bascule sur le cache en cas
+    //    d'échec, mais on garde le timeout défensif de l'écran).
     List<Ligne> lignesSupabase = <Ligne>[];
     try {
       lignesSupabase = await SupabaseService.getLignes().timeout(
@@ -296,6 +331,20 @@ class _HomeScreenState extends State<HomeScreen>
     } catch (e) {
       debugPrint('⚠️ getLignes() a échoué: $e');
     }
+    if (lignesSupabase.isNotEmpty) {
+      _appliquerLignes(lignesSupabase, source: 'supabase');
+    }
+  }
+
+  void _appliquerLignes(List<Ligne> lignesSupabase, {required String source}) {
+    // On mémorise les lignes réseau : un rechargement GTFS ultérieur ne doit
+    // pas les effacer, il doit simplement recombiner les mêmes sources.
+    _lignesReseau = lignesSupabase;
+    _recalculerLignes(source: source);
+  }
+
+  void _recalculerLignes({required String source}) {
+    if (!mounted) return;
 
     final lignesMockSansSOTRA =
         lignesMock.where((l) => l.type != TransportType.sotra).toList();
@@ -315,7 +364,7 @@ class _HomeScreenState extends State<HomeScreen>
     }
     final vu = <String>{...deja};
     final ajoutSupabase = <Ligne>[];
-    for (final l in lignesSupabase) {
+    for (final l in _lignesReseau) {
       if (l.id.isEmpty) continue;
       if (!vu.add(l.id)) continue;
       ajoutSupabase.add(l);
@@ -323,9 +372,12 @@ class _HomeScreenState extends State<HomeScreen>
     setState(() {
       _lignesActives = [...uniques, ...lignesGtfsSotra, ...ajoutSupabase];
     });
-    debugPrint('✅ GTFS=${lignesGtfs.length + lignesGtfsSotra.length} '
+    // Les gares doivent suivre les lignes réellement affichées (cache puis
+    // réseau), sans attendre un déplacement de la caméra.
+    ClusterService.mettreAJourLignes(_lignesActives);
+    debugPrint('✅ [$source] GTFS=${lignesGtfs.length + lignesGtfsSotra.length} '
         'mock=${lignesMockSansSOTRA.length} '
-        'supabase=${lignesSupabase.length} '
+        'supabase=${_lignesReseau.length} '
         'total=${_lignesActives.length}');
   }
 
@@ -359,20 +411,17 @@ class _HomeScreenState extends State<HomeScreen>
       'prix': l['prix'] ?? 200,
     }).toList();
 
-    // Attendre que le style MapLibre soit prêt avant le cluster
+    // Attendre que le style MapLibre soit prêt avant de pousser les gares
     await _styleReadyCompleter.future;
 
-    ClusterService.initialiser(
-      onMarkersUpdated: _onClusterMarkersUpdated,
-      lignes: _lignesActives,
-      arretsSupabase: arretsSupabase,
-    );
     if (_mapController != null) {
       ClusterService.mettreAJourCamera(CameraPosition(target: center, zoom: 14));
     }
-    ClusterService.onCameraIdle();
-
-    await _chargerArretsSignales();
+    ClusterService.initialiser(
+      onItemsUpdated: _onClusterItemsUpdated,
+      lignes: _lignesActives,
+      arretsSupabase: arretsSupabase,
+    );
     _chargerVehiculesLive();
     _vehiculeTimer = Timer.periodic(
         const Duration(seconds: 30), (_) => _chargerVehiculesLive());
@@ -388,7 +437,7 @@ class _HomeScreenState extends State<HomeScreen>
           LatLng(position.latitude, position.longitude), 14));
       _updateUserMarker();
       _startPositionStream();
-      if (etaitNull && _clusterSymbols.isNotEmpty) {
+      if (etaitNull && _garesLayer != null) {
         ClusterService.mettreAJourCamera(CameraPosition(
             target: LatLng(position.latitude, position.longitude), zoom: 14));
       }
@@ -426,61 +475,13 @@ if (_lastPositionUpdate != null &&
 
   // ── Markers ─────────────────────────────────────────────────────
 
-  void _refreshMarkers() {
-    if (!_styleLoaded || _annotationManager == null) return;
-    if (!mounted) return;
-  }
-
-  Future<void> _onClusterMarkersUpdated(Set<Symbol> symbols) async {
-    if (!_styleLoaded || _annotationManager == null) return;
-
-    final nouveauxParId = <String, Symbol>{
-      for (final s in symbols) s.id: s
-    };
-    final ancienIds = _clusterSymbols.keys.toSet();
-    final nouveauIds = nouveauxParId.keys.toSet();
-    final aSupprimer = ancienIds.difference(nouveauIds);
-    final aAjouter = nouveauIds.difference(ancienIds);
-
-    for (final id in aSupprimer) {
-      final s = _clusterSymbols.remove(id);
-      if (s != null) {
-        await _annotationManager!.controller.removeSymbol(s);
-      }
-    }
-
-    for (final id in aAjouter) {
-      final opts = nouveauxParId[id]!.options;
-      final pos = opts.geometry;
-      if (pos == null) continue;
-
-      final iconImage = opts.iconImage ?? '';
-
-      if (iconImage.startsWith('cluster_')) {
-        final count = int.tryParse(iconImage.replaceFirst('cluster_', ''));
-        if (count != null && !_registeredClusterImages.contains(iconImage)) {
-          await _annotationManager!.addNumberImage(
-            iconImage,
-            count,
-            const Color(0xFFFF6B2B),
-          );
-          _registeredClusterImages.add(iconImage);
-        }
-      }
-
-      final sym = await _annotationManager!.controller.addSymbol(SymbolOptions(
-        geometry: pos,
-        iconImage: iconImage,
-        iconSize: opts.iconSize ?? 1.0,
-        zIndex: opts.zIndex ?? 1,
-      ));
-      _clusterSymbols[id] = sym;
-
-      final item = ClusterService.itemForSymbolId(id);
-      if (item != null) {
-        _symbolItemMap[sym.id] = item;
-      }
-    }
+  /// Reçoit la liste visible des gares (déjà dédoublonnée) et la pousse dans
+  /// la source GeoJSON en une seule opération.
+  void _onClusterItemsUpdated(List<ArretClusterItem> items) {
+    if (!mounted || !_styleLoaded) return;
+    final layer = _garesLayer;
+    if (layer == null) return;
+    layer.update(items);
   }
 
   Future<void> _updateUserMarker() async {
@@ -494,7 +495,6 @@ if (_lastPositionUpdate != null &&
         imageName: '_icon_user_position_pulse',
       );
     }
-    _refreshMarkers();
   }
 
   Future<void> _addDepartureMarker(LatLng position) async {
@@ -506,7 +506,6 @@ if (_lastPositionUpdate != null &&
       imageName: 'pin_depart',
       anchor: 'bottom',
     );
-    _refreshMarkers();
   }
 
   // ── Arrêts signalés ─────────────────────────────────────────────
@@ -537,7 +536,6 @@ if (_lastPositionUpdate != null &&
     }
     _overlaySymbols.clear();
     _overlaySymbols.addAll(nouveaux);
-    _refreshMarkers();
   }
 
   // ── Signalement ─────────────────────────────────────────────────
@@ -730,7 +728,6 @@ if (_lastPositionUpdate != null &&
               onMapCreated: (controller) {
                 _mapController = controller;
                 _annotationManager = MapAnnotationManager(controller);
-                _mapController!.onSymbolTapped.add(_onSymbolTapped);
                 _mapReady = true;
                 _tryHideLoading();
               },
@@ -745,9 +742,7 @@ if (_lastPositionUpdate != null &&
                   ClusterService.onCameraIdle();
                 });
               },
-              onMapClick: _selectingDepartureMode
-                  ? (point, position) => _setDeparturePosition(position)
-                  : null,
+              onMapClick: _onMapTap,
               onMapLongClick: _selectingDepartureMode
                   ? (point, position) => _setDeparturePosition(position)
                   : null,
@@ -776,11 +771,16 @@ Positioned(
             top: MediaQuery.of(context).padding.top + 12,
             left: 16,
             right: 16,
-            child: HomeHeader(
-              isNightMode: _nightMode,
-              isNight: _isNight,
-              isLoading: _isLoading,
-              onNightModeChanged: _setNightMode,
+            child: ValueListenableBuilder<bool>(
+              valueListenable: OfflineCacheService.instance.offline,
+              builder: (context, isOffline, _) => HomeHeader(
+                isNightMode: _nightMode,
+                isNight: _isNight,
+                isLoading: _isLoading,
+                isOffline: isOffline,
+                lastSync: OfflineCacheService.instance.lastSync.value,
+                onNightModeChanged: _setNightMode,
+              ),
             ),
           ),
 
@@ -788,9 +788,8 @@ Positioned(
           Positioned(
             top: 200, right: 16,
             child: HomeMapControls(
+              isNight: _isNight,
               followUser: _followUser,
-              onZoomIn: _zoomIn,
-              onZoomOut: _zoomOut,
               onToggleFollow: _toggleFollow,
               hasCustomDeparture: _hasCustomDeparture,
               selectingDepartureMode: _selectingDepartureMode,
@@ -844,15 +843,29 @@ Positioned(
                 : null,
             onToggleDepartureMode: _toggleDepartureSelectionMode,
             onResetDeparture: _clearDeparturePosition,
+            onSearchActiveChanged: (active) {
+              if (_rechercheActive != active) {
+                setState(() => _rechercheActive = active);
+              }
+            },
           ),
 
           // ── Bottom Navigation Bar ──
-          Positioned(
-            bottom: 0, left: 0, right: 0,
-            child: _TransitNavBar(
-              currentTab: _currentTab,
-              isNight: _isNight,
-              onTap: _onNavTap,
+          // Masquée pendant la recherche : la liste de résultats occupe le
+          // bas de l'écran et ne doit pas être recouverte par la barre.
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            bottom: _rechercheActive ? -120 : 0,
+            left: 0,
+            right: 0,
+            child: IgnorePointer(
+              ignoring: _rechercheActive,
+              child: _TransitNavBar(
+                currentTab: _currentTab,
+                isNight: _isNight,
+                onTap: _onNavTap,
+              ),
             ),
           ),
         ],
@@ -886,20 +899,6 @@ Positioned(
   }
 
   // ── Zoom & Follow ────────────────────────────────────────────────
-
-  Future<void> _zoomIn() async {
-    if (_mapController == null) return;
-    final pos = await _mapController!.queryCameraPosition();
-    if (pos == null) return;
-    await _mapController!.animateCamera(CameraUpdate.zoomTo(pos.zoom + 1));
-  }
-
-  Future<void> _zoomOut() async {
-    if (_mapController == null) return;
-    final pos = await _mapController!.queryCameraPosition();
-    if (pos == null) return;
-    await _mapController!.animateCamera(CameraUpdate.zoomTo(pos.zoom - 1));
-  }
 
   void _toggleFollow() {
     HapticFeedback.lightImpact();
@@ -941,12 +940,19 @@ Positioned(
     }
   }
 
-  // ── Symbol tap ─────────────────────────────────────────────────────
+  // ── Tap carte / gare ──────────────────────────────────────────────
 
-  void _onSymbolTapped(Symbol symbol) {
-    if (_selectingDepartureMode) return;
-    final item = _symbolItemMap[symbol.id];
-    if (item == null) return;
+  Future<void> _onMapTap(Point<double> point, LatLng coordinates) async {
+    if (_selectingDepartureMode) {
+      _setDeparturePosition(coordinates);
+      return;
+    }
+
+    final layer = _garesLayer;
+    if (layer == null) return;
+
+    final item = await layer.hitTest(point);
+    if (item == null || !mounted) return;
     HapticFeedback.lightImpact();
     _showGareBottomSheet(item);
   }
