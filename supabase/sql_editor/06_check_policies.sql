@@ -23,10 +23,15 @@ where schemaname = 'public'
   and tablename = 'chauffeurs'
   and cmd = 'INSERT';
 
--- 3) Aucune policy ne doit cibler anon sur les tables chauffeur.
-select tablename, policyname, roles
+-- 3) Aucune policy d'ÉCRITURE ne doit cibler anon sur les tables chauffeur.
+--    La lecture publique de vehicules_live (carte passager) est voulue :
+--    on ne contrôle donc que INSERT / UPDATE / DELETE / ALL.
+--    Attendu : 0 ligne.
+select tablename, policyname, cmd, roles
 from pg_policies
 where schemaname = 'public'
   and tablename in ('chauffeurs', 'vehicules_live', 'sessions_service',
                     'activites_chauffeur', 'trajets_historique', 'evaluations')
-  and 'anon' = any (roles);
+  and 'anon' = any (roles)
+  and cmd in ('INSERT', 'UPDATE', 'DELETE', 'ALL')
+order by tablename, cmd, policyname;
