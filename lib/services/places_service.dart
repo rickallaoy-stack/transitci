@@ -59,15 +59,18 @@ class PlacesService {
   }) async {
     // placeId encode ici directement lat/lon (voir PlacePrediction.fromNominatim)
     final parts = placeId.split(',');
-    if (parts.length != 3) return null;
+    if (parts.length < 3) return null;
 
     final lat = double.tryParse(parts[0]);
     final lon = double.tryParse(parts[1]);
     if (lat == null || lon == null) return null;
 
+    // Le nom peut lui-même contenir une virgule : on recolle le reste.
+    final nom = parts.sublist(2).join(',').trim();
+
     return PlaceDetail(
-      name: parts[2],
-      address: parts[2],
+      name: nom.isEmpty ? 'Destination' : nom,
+      address: nom,
       latitude: lat,
       longitude: lon,
     );

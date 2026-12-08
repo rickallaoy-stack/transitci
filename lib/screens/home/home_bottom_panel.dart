@@ -20,6 +20,7 @@ class HomeBottomPanel extends StatefulWidget {
     this.departureLabel,
     this.conditions = const ConditionsTrafic(),
     required this.onConditionsChanged,
+    this.onSearchActiveChanged,
   });
 
   final bool isNight;
@@ -35,6 +36,11 @@ class HomeBottomPanel extends StatefulWidget {
   final String? departureLabel;
   final ConditionsTrafic conditions;
   final ValueChanged<ConditionsTrafic> onConditionsChanged;
+
+  /// Prévient l'écran d'accueil que la recherche est active, afin qu'il
+  /// masque la barre de navigation : sinon la liste de résultats passe
+  /// derrière elle et les taps atterrissent sur le bouton scanner.
+  final ValueChanged<bool>? onSearchActiveChanged;
 
   @override
   State<HomeBottomPanel> createState() => HomeBottomPanelState();
@@ -56,6 +62,7 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
 
   void _onSearchActive(bool active) {
     setState(() => _isSearching = active);
+    widget.onSearchActiveChanged?.call(active);
     if (active) {
       _controller.animateTo(
         0.72,
@@ -138,7 +145,9 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
                     _buildMessageAccueil(),
                     const SizedBox(height: 10),
                     if (widget.hasCustomDeparture && widget.departureLabel != null)
-                      _buildDepartureIndicator(),
+                      _buildDepartureIndicator(customDeparture: true)
+                    else if (widget.hasCurrentPosition)
+                      _buildDepartureIndicator(customDeparture: false),
                     _buildSearchBar(),
                     const SizedBox(height: 10),
                     AnimatedSwitcher(
@@ -151,8 +160,6 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
                                 _buildSimulationPanel(),
                                 const SizedBox(height: 10),
                                 _buildGoButton(),
-                                const SizedBox(height: 14),
-                                _buildLegendeDiscrete(),
                                 const SizedBox(height: 10),
                                 _buildMenuSecondaire(),
                               ],
@@ -190,34 +197,48 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
     );
   }
 
-  Widget _buildDepartureIndicator() {
-    return GestureDetector(
-      onTap: widget.onResetDeparture,
-      child: Container(
-        margin: const EdgeInsets.only(bottom: 10),
-        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
-        decoration: BoxDecoration(
-          color: AppTheme.primary.withValues(alpha: 0.1),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
-        ),
-        child: Row(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            const Icon(Icons.location_pin, size: 14, color: AppTheme.primary),
-            const SizedBox(width: 6),
-            Text(
-              'Depuis : ${widget.departureLabel}',
-              style: const TextStyle(
-                color: AppTheme.primary,
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
+  Widget _buildDepartureIndicator({required bool customDeparture}) {
+    final label = customDeparture
+        ? widget.departureLabel ?? 'Départ personnalisé'
+        : 'Ma position actuelle';
+
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+      decoration: BoxDecoration(
+        color: AppTheme.primary.withValues(alpha: 0.1),
+        borderRadius: BorderRadius.circular(10),
+        border: Border.all(color: AppTheme.primary.withValues(alpha: 0.3)),
+      ),
+      child: Row(
+        children: [
+          const Icon(Icons.location_pin, size: 14, color: AppTheme.primary),
+          const SizedBox(width: 8),
+          Expanded(
+            child: GestureDetector(
+              onTap: widget.onToggleDepartureMode,
+              child: Text(
+                customDeparture ? 'Départ : $label' : 'Départ : $label • modifier',
+                style: const TextStyle(
+                  color: AppTheme.primary,
+                  fontSize: 12,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
-            const SizedBox(width: 4),
-            const Icon(Icons.close, size: 14, color: AppTheme.primary),
-          ],
-        ),
+          ),
+          const SizedBox(width: 8),
+          if (customDeparture)
+            GestureDetector(
+              onTap: widget.onResetDeparture,
+              child: const Icon(Icons.close, size: 16, color: AppTheme.primary),
+            )
+          else
+            GestureDetector(
+              onTap: widget.onToggleDepartureMode,
+              child: const Icon(Icons.edit_location_alt_rounded, size: 16, color: AppTheme.primary),
+            ),
+        ],
       ),
     );
   }
@@ -395,39 +416,6 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
           ],
         ),
       ),
-    );
-  }
-
-  Widget _buildLegendeDiscrete() {
-    final types = [
-      {'emoji': '🚕', 'label': 'Woro-Woro', 'color': const Color(0xFFFF6B2B)},
-      {'emoji': '🚐', 'label': 'Gbaka', 'color': const Color(0xFF00C896)},
-      {'emoji': '🚌', 'label': 'SOTRA', 'color': const Color(0xFF2196F3)},
-    ];
-    return Row(
-      mainAxisAlignment: MainAxisAlignment.center,
-      children: types.map((t) {
-        return Padding(
-          padding: const EdgeInsets.symmetric(horizontal: 8),
-          child: Row(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(t['emoji'] as String,
-                  style: const TextStyle(fontSize: 12)),
-              const SizedBox(width: 3),
-              Text(
-                t['label'] as String,
-                style: TextStyle(
-                  color:
-                      (t['color'] as Color).withValues(alpha: 0.85),
-                  fontSize: 10,
-                  fontWeight: FontWeight.w500,
-                ),
-              ),
-            ],
-          ),
-        );
-      }).toList(),
     );
   }
 

@@ -146,6 +146,13 @@ class _SearchDestinationWidgetState extends State<SearchDestinationWidget> {
 
   @override
   Widget build(BuildContext context) {
+    // Hauteur disponible au-dessus de la barre de navigation : la liste de
+    // résultats doit rester entièrement cliquable, y compris sur un écran
+    // court ou avec le clavier ouvert.
+    final hauteurEcran = MediaQuery.of(context).size.height -
+        MediaQuery.of(context).viewInsets.bottom;
+    final hauteurResultats = (hauteurEcran * 0.42).clamp(180.0, 340.0);
+
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
@@ -209,7 +216,7 @@ class _SearchDestinationWidgetState extends State<SearchDestinationWidget> {
         if (_showResults)
           Container(
             margin: const EdgeInsets.only(top: 6),
-            constraints: const BoxConstraints(maxHeight: 320),
+            constraints: BoxConstraints(maxHeight: hauteurResultats),
             decoration: BoxDecoration(
               color: _cardColor,
               borderRadius: BorderRadius.circular(14),
