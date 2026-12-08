@@ -5,7 +5,7 @@ param(
 
 $ErrorActionPreference = 'Stop'
 $root = Split-Path -Parent $PSScriptRoot
-$migration = Join-Path $PSScriptRoot 'migrations\20260820000000_initial_schema.sql'
+$migrationsDir = Join-Path $PSScriptRoot 'migrations'
 $seed = Join-Path $PSScriptRoot 'seed.sql'
 $verify = Join-Path $PSScriptRoot 'verify.sql'
 
@@ -17,9 +17,16 @@ if (-not (Test-Path $psql)) {
     throw "psql introuvable. Installe PostgreSQL ou ajoute psql au PATH."
 }
 
-Write-Host '→ Application du schéma...' -ForegroundColor Cyan
-& $psql $DatabaseUrl -v ON_ERROR_STOP=1 -f $migration
-if ($LASTEXITCODE -ne 0) { throw 'Échec de la migration.' }
+$migrations = Get-ChildItem $migrationsDir -Filter '*.sql' | Sort-Object Name
+if (-not $migrations) {
+    throw "Aucune migration trouvée dans $migrationsDir."
+}
+
+foreach ($migration in $migrations) {
+    Write-Host "→ Migration $($migration.Name)..." -ForegroundColor Cyan
+    & $psql $DatabaseUrl -v ON_ERROR_STOP=1 -f $migration.FullName
+    if ($LASTEXITCODE -ne 0) { throw "Échec de la migration $($migration.Name)." }
+}
 
 Write-Host '→ Insertion des données...' -ForegroundColor Cyan
 & $psql $DatabaseUrl -v ON_ERROR_STOP=1 -f $seed
