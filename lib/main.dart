@@ -6,6 +6,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import 'app_theme.dart';
 import 'config/supabase_config.dart';
 import 'services/arret_service.dart';
+import 'services/offline_cache_service.dart';
 import 'screens/chauffeur/chauffeur_navigation.dart';
 import 'screens/assistant/assistant_screen.dart';
 import 'screens/chauffeur/login_screen.dart';
@@ -21,12 +22,27 @@ Future<void> main() async {
   debugPrint('Supabase URL: ${SupabaseConfig.url}');
   debugPrint('Supabase key présente: ${SupabaseConfig.publishableKey.isNotEmpty}');
 
-  await Supabase.initialize(
-    url: SupabaseConfig.url,
-    publishableKey: SupabaseConfig.publishableKey,
-  );
+  // Cache hors ligne en premier : il doit être prêt avant tout appel réseau
+  // pour que l'app puisse démarrer même sans connexion.
+  await OfflineCacheService.instance.init();
 
-  debugPrint('✅ Supabase OK');
+  try {
+    if (SupabaseConfig.isConfigured) {
+      await Supabase.initialize(
+        url: SupabaseConfig.url,
+        publishableKey: SupabaseConfig.publishableKey,
+      );
+      debugPrint('✅ Supabase OK');
+    } else {
+      debugPrint(
+        '⚠️ Supabase non configuré (SUPABASE_URL / SUPABASE_PUBLISHABLE_KEY) '
+        '— démarrage en mode hors ligne',
+      );
+    }
+  } catch (e) {
+    // Ne bloque pas le démarrage : les services basculeront sur le cache Hive.
+    debugPrint('⚠️ Supabase.initialize a échoué, mode hors ligne: $e');
+  }
 
   // Chargement des arrêts (44 gares) + walking edges en ARRIÈRE-PLAN, une seule
   // fois. Non bloquant : l'UI démarre immédiatement et le routing enrichit les
@@ -99,7 +115,7 @@ class _PlaceholderScreen extends StatelessWidget {
               const Icon(
                 Icons.traffic_outlined,
                 size: 56,
-                color: AppTheme.primary,
+                color: Color.fromARGB(189, 255, 107, 43),
               ),
               const SizedBox(height: 16),
               Text(

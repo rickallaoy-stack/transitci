@@ -4,6 +4,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/ligne.dart';
 import '../models/stop.dart';
 import '../models/edge.dart';
+import 'offline_cache_service.dart';
 import 'walking_edges_service.dart';
 
 /// Charge et met en CACHE les arrêts (44 gares d'Abidjan) et la table de
@@ -58,10 +59,19 @@ class ArretService {
   }
 
   Future<void> _chargerArrets() async {
-    final response = await _client
-        .from('arrets')
-        .select('id, nom, latitude, longitude, commune, type');
-    final rows = List<Map<String, dynamic>>.from(response as List);
+    List<Map<String, dynamic>> rows;
+    try {
+      final response = await _client
+          .from('arrets')
+          .select('id, nom, latitude, longitude, commune, type');
+      rows = List<Map<String, dynamic>>.from(response as List);
+      await OfflineCacheService.instance
+          .saveRows(OfflineCacheService.keyArrets, rows);
+    } catch (e) {
+      debugPrint('⚠️ ArretService: arrêts réseau indisponibles: $e');
+      rows = OfflineCacheService.instance.readRows(OfflineCacheService.keyArrets);
+      if (rows.isNotEmpty) OfflineCacheService.instance.noteOffline();
+    }
 
     _arrets.clear();
     _arretsById.clear();
@@ -80,11 +90,21 @@ class ArretService {
   }
 
   Future<void> _chargerLigneArrets() async {
-    final response = await _client
-        .from('ligne_arrets')
-        .select('ligne_id, arret_id, ordre')
-        .order('ordre', ascending: true);
-    final rows = List<Map<String, dynamic>>.from(response as List);
+    List<Map<String, dynamic>> rows;
+    try {
+      final response = await _client
+          .from('ligne_arrets')
+          .select('ligne_id, arret_id, ordre')
+          .order('ordre', ascending: true);
+      rows = List<Map<String, dynamic>>.from(response as List);
+      await OfflineCacheService.instance
+          .saveRows(OfflineCacheService.keyLigneArrets, rows);
+    } catch (e) {
+      debugPrint('⚠️ ArretService: ligne_arrets réseau indisponibles: $e');
+      rows = OfflineCacheService.instance
+          .readRows(OfflineCacheService.keyLigneArrets);
+      if (rows.isNotEmpty) OfflineCacheService.instance.noteOffline();
+    }
 
     _arretsParLigne.clear();
     for (final row in rows) {

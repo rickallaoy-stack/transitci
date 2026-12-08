@@ -3,6 +3,7 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 import '../models/ligne.dart';
 import '../models/gare.dart';
 import 'arret_service.dart';
+import 'offline_cache_service.dart';
 
 class SupabaseService {
   static final _client = Supabase.instance.client;
@@ -67,9 +68,19 @@ class SupabaseService {
       // Injecte les arrêts Supabase (ligne_arrets) comme arrêts intermédiaires
       // → points de correspondance supplémentaires pour le routing existant.
       // No-op si ArretService n'est pas encore chargé.
-      return ArretService.instance.enrichirLignes(lignes);
+      final enrichies = ArretService.instance.enrichirLignes(lignes);
+      // Cache la version enrichie : le mode hors ligne conserve ainsi les
+      // arrêts intermédiaires, pas seulement les terminus.
+      await OfflineCacheService.instance.saveLignes(enrichies);
+      return enrichies;
     } catch (e) {
       debugPrint('❌ Erreur getLignes (requête/connexion): $e');
+      final cached = OfflineCacheService.instance.readLignes();
+      if (cached.isNotEmpty) {
+        OfflineCacheService.instance.noteOffline();
+        debugPrint('📴 getLignes: ${cached.length} lignes depuis le cache Hive');
+        return cached;
+      }
       return [];
     }
   }
@@ -89,7 +100,7 @@ class SupabaseService {
       final rows = List<Map<String, dynamic>>.from(response);
       debugPrint('📊 Lignes SOTRA Supabase avec coords: ${rows.length}');
 
-      return rows.map((ligne) {
+      final mapped = rows.map((ligne) {
         final depart = ligne['depart']?.toString() ?? '';
         return {
           ...ligne,
@@ -99,8 +110,17 @@ class SupabaseService {
           'prix': _toInt(ligne['prix'], fallback: 200),
         };
       }).toList();
+
+      await OfflineCacheService.instance.saveLignesSotra(mapped);
+      return mapped;
     } catch (e) {
       debugPrint('❌ Erreur getLignesSotra: $e');
+      final cached = OfflineCacheService.instance.readLignesSotra();
+      if (cached.isNotEmpty) {
+        OfflineCacheService.instance.noteOffline();
+        debugPrint('📴 getLignesSotra: ${cached.length} lignes depuis le cache');
+        return cached;
+      }
       return [];
     }
   }
