@@ -5,8 +5,6 @@ class HomeMapControls extends StatelessWidget {
   const HomeMapControls({
     super.key,
     required this.followUser,
-    required this.onZoomIn,
-    required this.onZoomOut,
     required this.onToggleFollow,
     required this.selectingDepartureMode,
     required this.onToggleDepartureMode,
@@ -14,11 +12,10 @@ class HomeMapControls extends StatelessWidget {
     required this.onToggle3D,
     this.hasCustomDeparture = false,
     this.onResetDeparture,
+    required this.isNight,
   });
 
   final bool followUser;
-  final VoidCallback onZoomIn;
-  final VoidCallback onZoomOut;
   final VoidCallback onToggleFollow;
   final bool selectingDepartureMode;
   final VoidCallback onToggleDepartureMode;
@@ -27,9 +24,13 @@ class HomeMapControls extends StatelessWidget {
   final bool hasCustomDeparture;
   final VoidCallback? onResetDeparture;
 
+  /// Mode nuit de l'application (et non la luminosité du thème système :
+  /// les deux étaient désynchronisés et les boutons apparaissaient noirs
+  /// sur la carte claire).
+  final bool isNight;
+
   @override
   Widget build(BuildContext context) {
-    final isNight = Theme.of(context).brightness == Brightness.dark;
     final btnBg = isNight ? AppTheme.darkSurfaceBright : Colors.white;
     final btnIcon = isNight ? AppTheme.darkTextPrimary : const Color(0xFF333333);
     final shadow = BoxShadow(
@@ -41,22 +42,6 @@ class HomeMapControls extends StatelessWidget {
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
-        _MapControlButton(
-          icon: Icons.add,
-          onTap: onZoomIn,
-          bg: btnBg,
-          iconColor: btnIcon,
-          shadow: shadow,
-        ),
-        const SizedBox(height: 12),
-        _MapControlButton(
-          icon: Icons.remove,
-          onTap: onZoomOut,
-          bg: btnBg,
-          iconColor: btnIcon,
-          shadow: shadow,
-        ),
-        const SizedBox(height: 12),
         GestureDetector(
           onTap: onToggleFollow,
           child: Container(
@@ -122,39 +107,6 @@ class HomeMapControls extends StatelessWidget {
           ),
         ],
       ],
-    );
-  }
-}
-
-class _MapControlButton extends StatelessWidget {
-  const _MapControlButton({
-    required this.icon,
-    required this.onTap,
-    required this.bg,
-    required this.iconColor,
-    required this.shadow,
-  });
-
-  final IconData icon;
-  final VoidCallback onTap;
-  final Color bg;
-  final Color iconColor;
-  final BoxShadow shadow;
-
-  @override
-  Widget build(BuildContext context) {
-    return GestureDetector(
-      onTap: onTap,
-      child: Container(
-        width: 46,
-        height: 46,
-        decoration: BoxDecoration(
-          color: bg,
-          borderRadius: BorderRadius.circular(14),
-          boxShadow: [shadow],
-        ),
-        child: Icon(icon, color: iconColor, size: 24),
-      ),
     );
   }
 }

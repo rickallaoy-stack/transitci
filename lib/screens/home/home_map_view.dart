@@ -1,3 +1,5 @@
+import 'dart:math' as math;
+
 import 'package:flutter/material.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 
@@ -35,10 +37,16 @@ class HomeMapView extends StatelessWidget {
       onCameraIdle: onCameraIdle,
       onMapClick: onMapClick,
       onMapLongClick: onMapLongClick,
-      myLocationEnabled: true,
+      // Le point de position est dessiné par l'app (symbole dédié) : activer
+      // celui de MapLibre ajoutait un second point et un bouton « localisation »
+      // inutile sur la carte.
+      myLocationEnabled: false,
       compassEnabled: false,
       logoEnabled: false,
       scaleControlEnabled: false,
+      // L'attribution reste obligatoire, mais remonte au-dessus de la barre de
+      // navigation pour ne plus la chevaucher.
+      attributionButtonMargins: const math.Point(10, 96),
     );
   }
 }

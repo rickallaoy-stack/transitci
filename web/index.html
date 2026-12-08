@@ -18,6 +18,24 @@
 
   <title>Transit CI</title>
   <link rel="manifest" href="manifest.json">
+
+  <style>
+    /* La carte MapLibre est un DOM au-dessus du canvas Flutter : son
+       attribution passait par-dessus la barre de navigation. On la remonte
+       en haut à droite, sous le bouton « Nuit », pour rester lisible sans
+       chevaucher l'interface. */
+    .maplibregl-ctrl-bottom-right {
+      top: 78px !important;
+      bottom: auto !important;
+      right: 10px !important;
+    }
+    .maplibregl-ctrl-attrib {
+      font-size: 10px;
+      background: rgba(255, 255, 255, 0.72);
+      border-radius: 6px;
+      padding: 1px 6px;
+    }
+  </style>
 </head>
 <body>
   <!-- Google Maps JavaScript API -->
