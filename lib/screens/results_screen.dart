@@ -10,6 +10,7 @@ import '../services/tip_service.dart';
 import '../app_theme.dart';
 import '../widgets/ai_guide_overlay.dart';
 import 'navigation_screen.dart';
+import '../services/favorites_service.dart';
 
 enum Priorite { economique, rapide, equilibre }
 
@@ -548,6 +549,14 @@ class _ResultsScreenState extends State<ResultsScreen>
     return GestureDetector(
       onTap: () {
         HapticFeedback.mediumImpact();
+        FavoritesService.instance.addToHistory(
+          DestinationHistory(
+            name: widget.destination,
+            lat: widget.destLat ?? 0.0,
+            lon: widget.destLon ?? 0.0,
+            visitedAt: DateTime.now(),
+          ),
+        );
         Navigator.push(
           context,
           PageRouteBuilder(
