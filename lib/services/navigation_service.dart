@@ -62,12 +62,14 @@ class NavigationService {
     _isNavigating = true;
     _currentRouteIndex = 0;
 
+    // `getPositionStream` ne peut être écouté qu'une fois : on diffuse le flux
+    // pour que le service ET l'écran de navigation puissent s'y abonner.
     final stream = Geolocator.getPositionStream(
       locationSettings: const LocationSettings(
         accuracy: LocationAccuracy.bestForNavigation,
         distanceFilter: 3,
       ),
-    ).asyncMap(_toSnapshot);
+    ).asyncMap(_toSnapshot).asBroadcastStream();
 
     _subscription = stream.listen(
       _onPosition,

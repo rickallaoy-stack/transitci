@@ -602,6 +602,9 @@ Future<void> _placerMarqueurs() async {
 
   Future<void> _startNavigation() async {
     if (_routePoints.isEmpty) return;
+    if (_isNavigating) return;
+    await _navSubscription?.cancel();
+    _navSubscription = null;
     final active = _findActiveSegment();
     _navService.configure(
       destination: LatLng(widget.destLat, widget.destLon),
