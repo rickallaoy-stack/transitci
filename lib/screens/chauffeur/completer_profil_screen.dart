@@ -2,6 +2,7 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/chauffeur_service.dart';
+import '../../utils/phone_ci.dart';
 
 /// Écran affiché quand un compte authentifié n'a pas encore de fiche
 /// `chauffeurs`. La fiche est créée ici, avec `id = auth.uid()` : c'est la
@@ -36,10 +37,14 @@ class _CompleterProfilScreenState extends State<CompleterProfilScreen> {
 
   Future<void> _enregistrer() async {
     final nom = _nomController.text.trim();
-    final telephone = _telephoneController.text.trim();
+    final telephone = PhoneCI.normaliser(_telephoneController.text);
 
-    if (nom.isEmpty || telephone.isEmpty) {
-      setState(() => _erreur = 'Le nom et le téléphone sont obligatoires.');
+    if (nom.isEmpty) {
+      setState(() => _erreur = 'Le nom est obligatoire.');
+      return;
+    }
+    if (telephone == null) {
+      setState(() => _erreur = PhoneCI.messageErreur);
       return;
     }
 

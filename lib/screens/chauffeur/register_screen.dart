@@ -1,6 +1,8 @@
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
+import '../../utils/phone_ci.dart';
+
 class RegisterScreen extends StatefulWidget {
   const RegisterScreen({super.key});
 
@@ -31,6 +33,15 @@ class _RegisterScreenState extends State<RegisterScreen> {
       return;
     }
 
+    // Téléphone ivoirien : normalisé en +225XXXXXXXXXX s'il est fourni.
+    final telephone = phone.isEmpty ? null : PhoneCI.normaliser(phone);
+    if (phone.isNotEmpty && telephone == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text(PhoneCI.messageErreur)),
+      );
+      return;
+    }
+
     setState(() => _loading = true);
     late String message;
     bool success = false;
@@ -42,7 +53,7 @@ class _RegisterScreenState extends State<RegisterScreen> {
               password: pass,
             )
           : await Supabase.instance.client.auth.signUp(
-              phone: phone,
+              phone: telephone!,
               password: pass,
             );
 
