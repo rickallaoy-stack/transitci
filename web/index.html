@@ -21,19 +21,26 @@
 
   <style>
     /* La carte MapLibre est un DOM au-dessus du canvas Flutter : son
-       attribution passait par-dessus la barre de navigation. On la remonte
-       en haut à droite, sous le bouton « Nuit », pour rester lisible sans
-       chevaucher l'interface. */
+       attribution est obligatoire, mais elle ne doit recouvrir aucun
+       contrôle. On la place sous la barre d'en-tête et la rangée météo
+       (qui se terminent vers 112 px), et au-dessus des boutons de carte
+       (top: 200 px). Le texte peut passer à la ligne en fenêtre étroite. */
     .maplibregl-ctrl-bottom-right {
-      top: 78px !important;
+      top: calc(env(safe-area-inset-top, 0px) + 132px) !important;
       bottom: auto !important;
       right: 10px !important;
+      max-width: calc(100vw - 20px);
     }
     .maplibregl-ctrl-attrib {
       font-size: 10px;
-      background: rgba(255, 255, 255, 0.72);
+      line-height: 1.3;
+      background: rgba(255, 255, 255, 0.85);
       border-radius: 6px;
       padding: 1px 6px;
+    }
+    .maplibregl-ctrl-attrib,
+    .maplibregl-ctrl-attrib-inner {
+      white-space: normal;
     }
   </style>
 </head>
