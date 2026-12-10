@@ -8,6 +8,7 @@ import 'config/supabase_config.dart';
 import 'services/arret_service.dart';
 import 'services/offline_cache_service.dart';
 import 'screens/chauffeur/chauffeur_navigation.dart';
+import 'screens/chauffeur/chauffeur_theme.dart';
 import 'screens/assistant/assistant_screen.dart';
 import 'screens/chauffeur/login_screen.dart';
 import 'screens/chauffeur/register_screen.dart';
@@ -68,10 +69,14 @@ class TransitCIApp extends StatelessWidget {
       routes: {
         '/': (context) => const HomeScreen(),
         '/passager/map': (context) => const MapScreen(),
-        '/chauffeur/login': (context) => const LoginScreen(),
-        '/chauffeur/register': (context) => const RegisterScreen(),
-        '/chauffeur/home': (context) => const ChauffeurNavigation(),
-        '/chauffeur': (context) => const ChauffeurNavigation(),
+        '/chauffeur/login': (context) =>
+            const ChauffeurTheme(child: LoginScreen()),
+        '/chauffeur/register': (context) =>
+            const ChauffeurTheme(child: RegisterScreen()),
+        '/chauffeur/home': (context) =>
+            const ChauffeurTheme(child: ChauffeurNavigation()),
+        '/chauffeur': (context) =>
+            const ChauffeurTheme(child: ChauffeurNavigation()),
         '/assistant': (context) => const AssistantScreen(),
         '/demo': (context) => const DemoScreen(),
       },
