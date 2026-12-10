@@ -18,6 +18,7 @@ import '../services/weather_service.dart';
 import '../models/weather_snapshot.dart';
 import '../app_theme.dart';
 import '../widgets/ai_guide_overlay.dart';
+import 'navigation/navigation_bottom_panel.dart';
 
 class NavigationScreen extends StatefulWidget {
   final Trajet trajet;
@@ -52,7 +53,6 @@ class _NavigationScreenState extends State<NavigationScreen>
   double? _userLon;
   bool _settingsLoaded = false;
   bool _isNight = false;
-  bool _panelExpanded = false;
   bool _isDisposed = false;
   String? _mapStyleString;
   ExplorerGraphicsQuality _graphicsQuality = ExplorerGraphicsQuality.auto;
@@ -94,9 +94,6 @@ class _NavigationScreenState extends State<NavigationScreen>
 
   Color get _bgColor => _isNight ? AppTheme.darkBg : Colors.white;
   Color get _textColor => _isNight ? AppTheme.darkTextPrimary : const Color(0xFF0A0A0A);
-  Color get _subTextColor => _isNight ? AppTheme.darkTextSecondary : Colors.grey.shade600;
-  Color get _surfaceColor =>
-      _isNight ? AppTheme.darkSurfaceBright : const Color(0xFFF5F5F5);
 
   Color get _couleurPrincipale {
     final resume = widget.trajet.resume;
@@ -870,6 +867,14 @@ Future<void> _placerMarqueurs() async {
             compassEnabled: false,
             logoEnabled: false,
             scaleControlEnabled: false,
+            // L'attribution (MapTiler/OSM) doit rester visible au-dessus du
+            // panneau replié, sans recouvrir les contrôles de la carte.
+            attributionButtonMargins: math.Point(
+              6,
+              MediaQuery.sizeOf(context).height *
+                      NavigationBottomPanel.collapsedSize +
+                  16,
+            ),
           ),
 
           Positioned(
@@ -1144,189 +1149,27 @@ Future<void> _placerMarqueurs() async {
               ),
             ),
 
-          Positioned(
-            bottom: 0, left: 0, right: 0,
+          Positioned.fill(
             child: SlideTransition(
               position: Tween<Offset>(
                 begin: const Offset(0, 1),
                 end: Offset.zero,
               ).animate(_panelAnimation),
-              child: _buildBottomPanel(),
+              child: NavigationBottomPanel(
+                trajet: widget.trajet,
+                segmentActif: _segmentActif,
+                isNavigating: _isNavigating,
+                isNight: _isNight,
+                accent: _couleurPrincipale,
+                hasArrived: _hasArrived,
+                nextInstruction: _nextInstruction,
+                remainingMinutes: _remainingMinutes,
+                remainingMeters: _remainingMeters,
+                onNextStep: _segmentSuivant,
+              ),
             ),
           ),
         ],
-      ),
-    );
-  }
-
-  Widget _buildBottomPanel() {
-    return GestureDetector(
-      onTap: () {
-        setState(() => _panelExpanded = !_panelExpanded);
-        HapticFeedback.selectionClick();
-      },
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 350),
-        curve: Curves.easeOutCubic,
-        decoration: BoxDecoration(
-          color: _bgColor,
-          borderRadius:
-              const BorderRadius.vertical(top: Radius.circular(28)),
-          boxShadow: [
-            BoxShadow(
-              color: _isNight
-                  ? AppTheme.darkStroke
-                  : Colors.black.withValues(alpha: 0.25),
-              blurRadius: 30,
-              offset: const Offset(0, -8),
-            ),
-          ],
-        ),
-        padding: EdgeInsets.fromLTRB(
-          20, 16, 20,
-          MediaQuery.of(context).padding.bottom + 20,
-        ),
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Center(
-              child: Container(
-                width: 36, height: 4,
-                margin: const EdgeInsets.only(bottom: 16),
-                decoration: BoxDecoration(
-                  color: _isNight ? AppTheme.darkStroke : Colors.black12,
-                  borderRadius: BorderRadius.circular(2),
-                ),
-              ),
-            ),
-
-            if (_isNavigating) _buildNavigationGuidance(),
-
-            _buildEtapeCourante(),
-
-            if (widget.trajet.segments.isNotEmpty) ...[
-              const SizedBox(height: 10),
-              ClipRRect(
-                borderRadius: BorderRadius.circular(4),
-                child: LinearProgressIndicator(
-                  value: (_segmentActif + 1) / widget.trajet.segments.length,
-                  minHeight: 4,
-                  backgroundColor: _surfaceColor,
-                  valueColor: AlwaysStoppedAnimation<Color>(_couleurPrincipale),
-                ),
-              ),
-            ],
-
-            const SizedBox(height: 14),
-
-            Row(
-              children: [
-                _buildInfoChip(
-                  Icons.payments_outlined,
-                  '${widget.trajet.prixTotal} FCFA',
-                  'Total',
-                  _couleurPrincipale,
-                ),
-                const SizedBox(width: 10),
-                _buildInfoChip(
-                  Icons.timer_outlined,
-                  '${widget.trajet.dureeTotal} min',
-                  'Durée',
-                  const Color(0xFF2196F3),
-                ),
-                const SizedBox(width: 10),
-                _buildInfoChip(
-                  Icons.swap_horiz,
-                  '${widget.trajet.correspondances}',
-                  'Corresp.',
-                  const Color(0xFF00C896),
-                ),
-              ],
-            ),
-
-            AnimatedCrossFade(
-              duration: const Duration(milliseconds: 300),
-              crossFadeState: _panelExpanded
-                  ? CrossFadeState.showSecond
-                  : CrossFadeState.showFirst,
-              firstChild: const SizedBox.shrink(),
-              secondChild: Column(
-                children: [
-                  const SizedBox(height: 14),
-                  Container(
-                    padding: const EdgeInsets.all(14),
-                    decoration: BoxDecoration(
-                      color: _surfaceColor,
-                      borderRadius: BorderRadius.circular(12),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        Text(
-                          'Étapes du trajet',
-                          style: TextStyle(
-                            color: _textColor,
-                            fontWeight: FontWeight.bold,
-                            fontSize: 13,
-                          ),
-                        ),
-                        const SizedBox(height: 10),
-                        ...widget.trajet.segments.asMap().entries.map((e) {
-                          final i = e.key;
-                          final s = e.value;
-                          final isActive = i == _segmentActif;
-                          return _buildEtapeRow(s, i, isActive);
-                        }),
-                      ],
-                    ),
-                  ),
-
-                  const SizedBox(height: 14),
-
-                  if (_segmentActif < widget.trajet.segments.length - 1)
-                    GestureDetector(
-                      onTap: _segmentSuivant,
-                      child: Container(
-                        padding: const EdgeInsets.symmetric(vertical: 14),
-                        decoration: BoxDecoration(
-                          gradient: LinearGradient(
-                            colors: [
-                              _couleurPrincipale,
-                              _couleurPrincipale.withValues(alpha: 0.7),
-                            ],
-                          ),
-                          borderRadius: BorderRadius.circular(12),
-                          boxShadow: [
-                            BoxShadow(
-                              color: _couleurPrincipale.withValues(alpha: 0.35),
-                              blurRadius: 16,
-                              offset: const Offset(0, 6),
-                            ),
-                          ],
-                        ),
-                        child: const Row(
-                          mainAxisAlignment: MainAxisAlignment.center,
-                          children: [
-                            Icon(Icons.skip_next,
-                                color: Colors.white, size: 18),
-                            SizedBox(width: 8),
-                            Text(
-                              'Étape suivante',
-                              style: TextStyle(
-                                color: Colors.white,
-                                fontWeight: FontWeight.bold,
-                                fontSize: 14,
-                              ),
-                            ),
-                          ],
-                        ),
-                      ),
-                    ),
-                ],
-              ),
-            ),
-          ],
-        ),
       ),
     );
   }
@@ -1376,246 +1219,6 @@ Future<void> _placerMarqueurs() async {
       ),
     );
     return tooltip == null ? chip : Tooltip(message: tooltip, child: chip);
-  }
-
-  Widget _buildNavigationGuidance() {
-    final guidanceColor = _hasArrived ? const Color(0xFF00C896) : _couleurPrincipale;
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      margin: const EdgeInsets.only(bottom: 10),
-      decoration: BoxDecoration(
-        color: guidanceColor.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: guidanceColor.withValues(alpha: 0.35)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: guidanceColor.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              _hasArrived ? Icons.check_circle : Icons.navigation,
-              color: guidanceColor,
-              size: 20,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Text(
-                  _hasArrived ? 'Arrivé' : 'Prochaine manœuvre',
-                  style: TextStyle(
-                    color: guidanceColor,
-                    fontSize: 11,
-                    fontWeight: FontWeight.w600,
-                  ),
-                ),
-                Text(
-                  _nextInstruction,
-                  style: TextStyle(
-                    color: _textColor,
-                    fontSize: 13,
-                    fontWeight: FontWeight.w600,
-                  ),
-                  maxLines: 2,
-                  overflow: TextOverflow.ellipsis,
-                ),
-              ],
-            ),
-          ),
-          Column(
-            crossAxisAlignment: CrossAxisAlignment.end,
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Text(
-                '$_remainingMinutes min',
-                style: TextStyle(
-                  color: _textColor,
-                  fontSize: 16,
-                  fontWeight: FontWeight.bold,
-                ),
-              ),
-              Text(
-                '${(_remainingMeters / 1000).toStringAsFixed(1)} km',
-                style: TextStyle(
-                  color: _subTextColor,
-                  fontSize: 11,
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildEtapeCourante() {
-    final s = _segmentCourant;
-    final isTransport = s.type == TypeSegment.transport;
-    final color = isTransport ? _couleurPrincipale : const Color(0xFF00C896);
-
-    return Container(
-      padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: color.withValues(alpha: 0.1),
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: color.withValues(alpha: 0.3)),
-      ),
-      child: Row(
-        children: [
-          Container(
-            padding: const EdgeInsets.all(8),
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
-            ),
-            child: Icon(
-              isTransport ? Icons.directions_bus : Icons.directions_walk,
-              color: color, size: 20,
-            ),
-          ),
-          const SizedBox(width: 12),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  s.description,
-                  style: TextStyle(
-                    color: _textColor,
-                    fontWeight: FontWeight.bold,
-                    fontSize: 13,
-                  ),
-                ),
-                if (s.conseil != null && s.conseil!.isNotEmpty)
-                  Text(
-                    s.conseil!,
-                    style: TextStyle(color: _subTextColor, fontSize: 11),
-                  ),
-                Text(
-                  '${s.dureeMinutes} min · ${s.prix > 0 ? "${s.prix} FCFA" : "A pied"}',
-                  style: TextStyle(color: _subTextColor, fontSize: 11),
-                ),
-              ],
-            ),
-          ),
-          Text(
-            '${_segmentActif + 1}/${widget.trajet.segments.length}',
-            style: TextStyle(
-              color: color,
-              fontSize: 12,
-              fontWeight: FontWeight.bold,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildEtapeRow(Segment s, int index, bool isActive) {
-    final isTransport = s.type == TypeSegment.transport;
-    final color = isActive
-        ? _couleurPrincipale
-        : (isTransport
-            ? _couleurPrincipale.withValues(alpha: 0.5)
-            : const Color(0xFF00C896).withValues(alpha: 0.5));
-
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 10),
-      child: Row(
-        children: [
-          Container(
-            width: 28, height: 28,
-            decoration: BoxDecoration(
-              color: color.withValues(alpha: 0.15),
-              shape: BoxShape.circle,
-              border: isActive
-                  ? Border.all(color: color, width: 1.5)
-                  : null,
-            ),
-            child: Icon(
-              isTransport ? Icons.directions_bus : Icons.directions_walk,
-              color: color, size: 14,
-            ),
-          ),
-          const SizedBox(width: 10),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(
-                  s.description,
-                  style: TextStyle(
-                    color: isActive ? _textColor : _subTextColor,
-                    fontSize: 11,
-                    fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
-                  ),
-                  overflow: TextOverflow.ellipsis,
-                ),
-                if (s.conseil != null && s.conseil!.isNotEmpty)
-                  Text(
-                    s.conseil!,
-                    style: TextStyle(
-                      color: isActive ? _subTextColor : _subTextColor.withValues(alpha: 0.7),
-                      fontSize: 10,
-                      fontStyle: FontStyle.italic,
-                    ),
-                    overflow: TextOverflow.ellipsis,
-                  ),
-              ],
-            ),
-          ),
-          Text(
-            '${s.dureeMinutes} min',
-            style: TextStyle(
-              color: isActive ? _textColor : _subTextColor,
-              fontSize: 11,
-              fontWeight: isActive ? FontWeight.w600 : FontWeight.normal,
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildInfoChip(
-      IconData icon, String valeur, String label, Color color) {
-    return Expanded(
-      child: Container(
-        padding: const EdgeInsets.symmetric(vertical: 10, horizontal: 8),
-        decoration: BoxDecoration(
-          color: color.withValues(alpha: 0.08),
-          borderRadius: BorderRadius.circular(12),
-          border: Border.all(color: color.withValues(alpha: 0.2)),
-        ),
-        child: Column(
-          children: [
-            Icon(icon, color: color, size: 16),
-            const SizedBox(height: 4),
-            Text(
-              valeur,
-              textAlign: TextAlign.center,
-              style: TextStyle(
-                fontWeight: FontWeight.bold,
-                fontSize: 11,
-                color: _textColor,
-              ),
-            ),
-            Text(
-              label,
-              style: TextStyle(fontSize: 9, color: _subTextColor),
-            ),
-          ],
-        ),
-      ),
-    );
   }
 
   @override
