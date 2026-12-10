@@ -3,15 +3,22 @@ import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/chauffeur_service.dart';
 import '../../utils/phone_ci.dart';
+import 'chauffeur_theme.dart';
+import 'widgets/chauffeur_ui.dart';
 
 /// Écran affiché quand un compte authentifié n'a pas encore de fiche
 /// `chauffeurs`. La fiche est créée ici, avec `id = auth.uid()` : c'est la
 /// seule façon fiable, car au moment du signUp la session peut être absente
 /// (confirmation e-mail) et la RLS refuse alors l'insertion.
 class CompleterProfilScreen extends StatefulWidget {
-  const CompleterProfilScreen({super.key, required this.onProfilCree});
+  const CompleterProfilScreen({
+    super.key,
+    required this.onProfilCree,
+    required this.email,
+  });
 
   final VoidCallback onProfilCree;
+  final String email;
 
   @override
   State<CompleterProfilScreen> createState() => _CompleterProfilScreenState();
@@ -88,117 +95,116 @@ class _CompleterProfilScreenState extends State<CompleterProfilScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final email = Supabase.instance.client.auth.currentUser?.email ?? '';
+    final theme = Theme.of(context);
+    final email = widget.email;
 
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F4F0),
       body: SafeArea(
-        child: Center(
-          child: SingleChildScrollView(
-            padding: const EdgeInsets.all(20),
-            child: Container(
-              padding: const EdgeInsets.all(20),
-              decoration: BoxDecoration(
-                color: Colors.white,
-                borderRadius: BorderRadius.circular(20),
-                border: Border.all(color: Colors.black12, width: 0.5),
-              ),
+        child: SingleChildScrollView(
+          child: ChauffeurContent(
+            maxWidth: ChauffeurTheme.maxFormWidth,
+            padding: const EdgeInsets.symmetric(
+              horizontal: ChauffeurTheme.gapL,
+              vertical: ChauffeurTheme.gapXl,
+            ),
+            child: ChauffeurCard(
+              padding: EdgeInsets.zero,
               child: Column(
                 crossAxisAlignment: CrossAxisAlignment.stretch,
-                mainAxisSize: MainAxisSize.min,
                 children: [
-                  const Icon(Icons.badge_outlined,
-                      size: 44, color: Color(0xFFFF6B00)),
-                  const SizedBox(height: 12),
-                  const Text(
-                    'Compléter mon profil chauffeur',
-                    textAlign: TextAlign.center,
-                    style: TextStyle(
-                      fontSize: 18,
-                      fontWeight: FontWeight.w700,
-                      color: Color(0xFF0A0A0A),
-                    ),
-                  ),
-                  const SizedBox(height: 6),
-                  Text(
-                    email.isEmpty
-                        ? 'Votre compte doit être relié à une fiche chauffeur '
-                            'avant de pouvoir publier votre position.'
+                  ChauffeurHeader(
+                    icon: Icons.badge_outlined,
+                    title: 'Compléter mon profil',
+                    subtitle: email.isEmpty
+                        ? 'Reliez votre compte à une fiche chauffeur.'
                         : 'Compte : $email',
-                    textAlign: TextAlign.center,
-                    style:
-                        const TextStyle(fontSize: 12, color: Colors.black54),
                   ),
-                  const SizedBox(height: 20),
-                  TextField(
-                    controller: _nomController,
-                    textInputAction: TextInputAction.next,
-                    decoration: _decoration('Nom complet'),
-                  ),
-                  const SizedBox(height: 12),
-                  TextField(
-                    controller: _telephoneController,
-                    keyboardType: TextInputType.phone,
-                    decoration: _decoration('Téléphone (ex. +225 07 00 00 00)'),
-                  ),
-                  const SizedBox(height: 12),
-                  DropdownButtonFormField<String>(
-                    initialValue: _typeVehicule,
-                    decoration: _decoration('Type de véhicule'),
-                    items: _types
-                        .map((t) => DropdownMenuItem(value: t, child: Text(t)))
-                        .toList(),
-                    onChanged: (v) {
-                      if (v != null) setState(() => _typeVehicule = v);
-                    },
-                  ),
-                  if (_erreur != null) ...[
-                    const SizedBox(height: 12),
-                    Text(
-                      _erreur!,
-                      style: const TextStyle(
-                          fontSize: 12, color: Color(0xFFD32F2F)),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      ChauffeurTheme.gapXl,
+                      ChauffeurTheme.gapXxl,
+                      ChauffeurTheme.gapXl,
+                      ChauffeurTheme.gapXl,
                     ),
-                  ],
-                  const SizedBox(height: 20),
-                  FilledButton(
-                    onPressed: _enregistrement ? null : _enregistrer,
-                    style: FilledButton.styleFrom(
-                      backgroundColor: const Color(0xFFFF6B00),
-                      minimumSize: const Size.fromHeight(48),
-                    ),
-                    child: _enregistrement
-                        ? const SizedBox(
-                            width: 20,
-                            height: 20,
-                            child: CircularProgressIndicator(
-                              strokeWidth: 2,
-                              color: Colors.white,
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Vos informations',
+                          style: theme.textTheme.headlineSmall,
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapS),
+                        Text(
+                          'Ces informations servent à identifier votre véhicule '
+                          'et à publier votre position sur la carte.',
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapXl),
+                        ChauffeurField(
+                          label: 'Nom complet',
+                          controller: _nomController,
+                          icon: Icons.person_outline,
+                          hint: 'Ex. Koffi Yao',
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [AutofillHints.name],
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapL),
+                        ChauffeurField(
+                          label: 'Téléphone',
+                          controller: _telephoneController,
+                          icon: Icons.phone_outlined,
+                          hint: '+225 07 00 00 00 00',
+                          helperText: 'Format : +225 suivi de 10 chiffres',
+                          keyboardType: TextInputType.phone,
+                          textInputAction: TextInputAction.done,
+                          autofillHints: const [AutofillHints.telephoneNumber],
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapL),
+                        ChauffeurDropdownField<String>(
+                          label: 'Type de véhicule',
+                          value: _typeVehicule,
+                          icon: Icons.directions_car_outlined,
+                          items: _types
+                              .map((t) => DropdownMenuItem(
+                                    value: t,
+                                    child: Text(t),
+                                  ))
+                              .toList(),
+                          onChanged: (v) {
+                            if (v != null) {
+                              setState(() => _typeVehicule = v);
+                            }
+                          },
+                        ),
+                        if (_erreur != null) ...[
+                          const SizedBox(height: ChauffeurTheme.gapM),
+                          Text(
+                            _erreur!,
+                            style: theme.textTheme.bodySmall?.copyWith(
+                              color: theme.colorScheme.error,
                             ),
-                          )
-                        : const Text('Créer ma fiche chauffeur'),
-                  ),
-                  TextButton(
-                    onPressed: _enregistrement ? null : _seDeconnecter,
-                    child: const Text('Se déconnecter'),
+                          ),
+                        ],
+                        const SizedBox(height: ChauffeurTheme.gapXl),
+                        ChauffeurPrimaryButton(
+                          label: 'Créer ma fiche chauffeur',
+                          loading: _enregistrement,
+                          onPressed: _enregistrer,
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapS),
+                        TextButton(
+                          onPressed:
+                              _enregistrement ? null : _seDeconnecter,
+                          child: const Text('Se déconnecter'),
+                        ),
+                      ],
+                    ),
                   ),
                 ],
               ),
             ),
           ),
         ),
-      ),
-    );
-  }
-
-  InputDecoration _decoration(String label) {
-    return InputDecoration(
-      labelText: label,
-      filled: true,
-      fillColor: const Color(0xFFF7F6F3),
-      border: OutlineInputBorder(
-        borderRadius: BorderRadius.circular(12),
-        borderSide: BorderSide.none,
       ),
     );
   }

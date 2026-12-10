@@ -1,6 +1,9 @@
-﻿// lib/screens/login_screen.dart
+﻿// lib/screens/chauffeur/login_screen.dart
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
+import 'chauffeur_theme.dart';
+import 'widgets/chauffeur_ui.dart';
 
 class LoginScreen extends StatefulWidget {
   const LoginScreen({super.key});
@@ -14,6 +17,13 @@ class _LoginScreenState extends State<LoginScreen> {
   final _passwordController = TextEditingController();
   bool _isLoading = false;
   bool _obscure = true;
+
+  @override
+  void dispose() {
+    _emailController.dispose();
+    _passwordController.dispose();
+    super.dispose();
+  }
 
   Future<void> _login() async {
     setState(() => _isLoading = true);
@@ -32,201 +42,133 @@ class _LoginScreenState extends State<LoginScreen> {
       final errorMessage = e is AuthException ? e.message : e.toString();
       if (!mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('Erreur de connexion : $errorMessage'))
+        SnackBar(content: Text('Erreur de connexion : $errorMessage')),
       );
     }
 
     if (mounted) setState(() => _isLoading = false);
   }
 
+  void _bientot(String fonctionnalite) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('$fonctionnalite bientôt disponible.')),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
+    final theme = Theme.of(context);
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F5F5),
       body: SafeArea(
         child: SingleChildScrollView(
-          padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 20),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.stretch,
-            children: [
-              Container(
-                decoration: BoxDecoration(
-                  color: Colors.white,
-                  borderRadius: BorderRadius.circular(32),
-                  boxShadow: const [
-                    BoxShadow(
-                      color: Color(0x14000000),
-                      blurRadius: 24,
-                      offset: Offset(0, 10),
+          child: ChauffeurContent(
+            maxWidth: ChauffeurTheme.maxFormWidth,
+            padding: const EdgeInsets.symmetric(
+              horizontal: ChauffeurTheme.gapL,
+              vertical: ChauffeurTheme.gapXl,
+            ),
+            child: ChauffeurCard(
+              padding: EdgeInsets.zero,
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.stretch,
+                children: [
+                  const ChauffeurHeader(
+                    icon: Icons.drive_eta,
+                    title: 'Transit CI Pro',
+                    subtitle: 'Espace chauffeur',
+                  ),
+                  Padding(
+                    padding: const EdgeInsets.fromLTRB(
+                      ChauffeurTheme.gapXl,
+                      ChauffeurTheme.gapXxl,
+                      ChauffeurTheme.gapXl,
+                      ChauffeurTheme.gapXl,
                     ),
-                  ],
-                ),
-                child: Column(
-                  crossAxisAlignment: CrossAxisAlignment.stretch,
-                  children: [
-                    Container(
-                      padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 26),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFFFF6B00),
-                        borderRadius: BorderRadius.only(
-                          topLeft: Radius.circular(32),
-                          topRight: Radius.circular(32),
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.stretch,
+                      children: [
+                        Text(
+                          'Connexion',
+                          style: theme.textTheme.headlineSmall,
                         ),
-                      ),
-                      child: Column(
-                        children: [
-                          Container(
-                            width: 64,
-                            height: 64,
-                            decoration: BoxDecoration(
-                              color: const Color.fromRGBO(255, 255, 255, 0.18),
-                              borderRadius: BorderRadius.circular(18),
+                        const SizedBox(height: ChauffeurTheme.gapS),
+                        Text(
+                          'Accédez à votre espace pour démarrer votre service',
+                          style: theme.textTheme.bodyMedium,
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapXl),
+                        ChauffeurField(
+                          label: 'Adresse e-mail',
+                          controller: _emailController,
+                          icon: Icons.email_outlined,
+                          hint: 'chauffeur@transitci.com',
+                          keyboardType: TextInputType.emailAddress,
+                          textInputAction: TextInputAction.next,
+                          autofillHints: const [AutofillHints.email],
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapL),
+                        ChauffeurField(
+                          label: 'Mot de passe',
+                          controller: _passwordController,
+                          icon: Icons.lock_outline,
+                          hint: 'Votre mot de passe',
+                          obscureText: _obscure,
+                          textInputAction: TextInputAction.done,
+                          autofillHints: const [AutofillHints.password],
+                          suffix: IconButton(
+                            tooltip: _obscure
+                                ? 'Afficher le mot de passe'
+                                : 'Masquer le mot de passe',
+                            icon: Icon(
+                              _obscure
+                                  ? Icons.visibility_off_outlined
+                                  : Icons.visibility_outlined,
                             ),
-                            child: const Icon(
-                              Icons.drive_eta,
-                              color: Colors.white,
-                              size: 32,
-                            ),
+                            onPressed: () =>
+                                setState(() => _obscure = !_obscure),
                           ),
-                          const SizedBox(height: 18),
-                          const Text(
-                            'Transit CI Pro',
-                            style: TextStyle(
-                              fontSize: 24,
-                              fontWeight: FontWeight.bold,
-                              color: Colors.white,
-                            ),
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapS),
+                        Align(
+                          alignment: Alignment.centerRight,
+                          child: TextButton(
+                            onPressed: () =>
+                                _bientot('La récupération du mot de passe'),
+                            child: const Text('Mot de passe oublié ?'),
                           ),
-                          const SizedBox(height: 8),
-                          const Text(
-                            'Espace chauffeur',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Colors.white,
-                              height: 1.5,
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapM),
+                        ChauffeurPrimaryButton(
+                          label: 'Se connecter',
+                          loading: _isLoading,
+                          onPressed: _login,
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapXl),
+                        Row(
+                          mainAxisAlignment: MainAxisAlignment.center,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                'Pas encore inscrit ?',
+                                style: theme.textTheme.bodySmall,
+                              ),
                             ),
-                          ),
-                        ],
-                      ),
+                            TextButton(
+                              onPressed: () => Navigator.pushReplacementNamed(
+                                context,
+                                '/chauffeur/register',
+                              ),
+                              child: const Text('Créer un compte'),
+                            ),
+                          ],
+                        ),
+                      ],
                     ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(20, 24, 20, 20),
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.stretch,
-                        children: [
-                          const Text(
-                            'Connexion',
-                            style: TextStyle(
-                              fontSize: 20,
-                              fontWeight: FontWeight.bold,
-                              color: Color(0xFF232323),
-                            ),
-                          ),
-                          const SizedBox(height: 6),
-                          const Text(
-                            'Accédez à votre espace pour démarrer votre service',
-                            style: TextStyle(
-                              fontSize: 14,
-                              color: Color(0xFF6B6B6B),
-                              height: 1.5,
-                            ),
-                          ),
-                          const SizedBox(height: 18),
-                          TextField(
-                            controller: _emailController,
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.email, color: Color(0xFF9E9E9E)),
-                              hintText: 'Adresse email',
-                              filled: true,
-                              fillColor: const Color(0xFFF7F7F7),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(16),
-                                borderSide: BorderSide.none,
-                              ),
-                            ),
-                            keyboardType: TextInputType.emailAddress,
-                          ),
-                          const SizedBox(height: 16),
-                          TextField(
-                            controller: _passwordController,
-                            obscureText: _obscure,
-                            decoration: InputDecoration(
-                              prefixIcon: const Icon(Icons.lock, color: Color(0xFF9E9E9E)),
-                              hintText: 'Mot de passe',
-                              filled: true,
-                              fillColor: const Color(0xFFF7F7F7),
-                              border: OutlineInputBorder(
-                                borderRadius: BorderRadius.circular(16),
-                                borderSide: BorderSide.none,
-                              ),
-                              suffixIcon: IconButton(
-                                icon: Icon(
-                                  _obscure ? Icons.visibility_off : Icons.visibility,
-                                  color: Colors.grey.shade600,
-                                ),
-                                onPressed: () => setState(() => _obscure = !_obscure),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          Align(
-                            alignment: Alignment.centerRight,
-                            child: TextButton(
-                              onPressed: () {},
-                              style: TextButton.styleFrom(
-                                padding: const EdgeInsets.symmetric(horizontal: 0),
-                              ),
-                              child: const Text(
-                                'Mot de passe oublié ?',
-                                style: TextStyle(
-                                  color: Color(0xFF3052D1),
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ),
-                          const SizedBox(height: 14),
-                          ElevatedButton(
-                            onPressed: _isLoading ? null : _login,
-                            style: ElevatedButton.styleFrom(
-                              backgroundColor: const Color(0xFFFF6B00),
-                              minimumSize: const Size(double.infinity, 56),
-                              shape: RoundedRectangleBorder(
-                                borderRadius: BorderRadius.circular(16),
-                              ),
-                            ),
-                            child: _isLoading
-                              ? const SizedBox(
-                                  width: 24,
-                                  height: 24,
-                                  child: CircularProgressIndicator(color: Colors.white, strokeWidth: 2.4),
-                                )
-                              : const Text(
-                                  'Se connecter',
-                                  style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600),
-                                ),
-                          ),
-                          const SizedBox(height: 18),
-                          Row(
-                            mainAxisAlignment: MainAxisAlignment.center,
-                            children: [
-                              Text('Pas encore inscrit ?', style: TextStyle(color: Colors.grey.shade600)),
-                              TextButton(
-                                onPressed: () => Navigator.pushReplacementNamed(context, '/chauffeur/register'),
-                                child: const Text(
-                                  'Créer un compte',
-                                  style: TextStyle(color: Color(0xFFFF6B00), fontWeight: FontWeight.w600),
-                                ),
-                              ),
-                            ],
-                          ),
-                        ],
-                      ),
-                    ),
-                  ],
-                ),
+                  ),
+                ],
               ),
-            ],
+            ),
           ),
         ),
       ),

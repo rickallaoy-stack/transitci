@@ -1,10 +1,19 @@
 import 'package:flutter/material.dart';
-import 'package:supabase_flutter/supabase_flutter.dart';
 
-import '../../services/chauffeur_service.dart';
+import 'chauffeur_theme.dart';
+import 'widgets/chauffeur_ui.dart';
 
 class ReglagesScreen extends StatelessWidget {
-  const ReglagesScreen({super.key});
+  const ReglagesScreen({
+    super.key,
+    required this.profil,
+    required this.email,
+    required this.onSeDeconnecter,
+  });
+
+  final Map<String, dynamic>? profil;
+  final String email;
+  final Future<void> Function() onSeDeconnecter;
 
   Future<void> _deconnexion(BuildContext context) async {
     final confirme = await showDialog<bool>(
@@ -26,163 +35,168 @@ class ReglagesScreen extends StatelessWidget {
     );
 
     if (confirme == true) {
-      // Supprime la position live et clôt les sessions AVANT signOut :
-      // après la déconnexion, la RLS interdit toute écriture.
-      await ChauffeurService().arreterProprement();
-
-      await Supabase.instance.client.auth.signOut();
-      if (context.mounted) {
-        Navigator.pushNamedAndRemoveUntil(
-          context,
-          '/chauffeur/login',
-          (route) => false,
-        );
-      }
+      await onSeDeconnecter();
     }
+  }
+
+  String _initiales(String? nom) {
+    final source = (nom?.trim().isNotEmpty ?? false)
+        ? nom!.trim()
+        : email.trim();
+    if (source.isEmpty) return '??';
+    final parties =
+        source.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parties.length >= 2) {
+      return (parties[0][0] + parties[1][0]).toUpperCase();
+    }
+    return source.substring(0, source.length >= 2 ? 2 : 1).toUpperCase();
   }
 
   @override
   Widget build(BuildContext context) {
-    final email = Supabase.instance.client.auth.currentUser?.email ?? '';
-    final initiales = email.isNotEmpty ? email.substring(0, 2).toUpperCase() : '??';
+    final theme = Theme.of(context);
+    final nom = (profil?['nom'] as String?)?.trim();
+    final telephone = (profil?['telephone'] as String?)?.trim();
+    final typeVehicule =
+        (profil?['type_vehicule'] as String?)?.trim();
+    final afficheNom = (nom?.isNotEmpty ?? false) ? nom! : 'Mon profil';
 
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F4F0),
-      appBar: AppBar(
-        title: const Text('Réglages'),
-        backgroundColor: const Color(0xFFF5F4F0),
-        elevation: 0,
-        foregroundColor: Colors.black87,
-      ),
+    return ChauffeurRootScaffold(
+      title: 'Réglages',
       body: ListView(
-        padding: const EdgeInsets.all(16),
         children: [
-          Container(
-            padding: const EdgeInsets.all(16),
-            decoration: BoxDecoration(
-              color: Colors.white,
-              borderRadius: BorderRadius.circular(14),
-              border: Border.all(color: Colors.black12, width: 0.5),
-            ),
-            child: Row(
+          ChauffeurContent(
+            maxWidth: ChauffeurTheme.maxContentWidth,
+            padding: const EdgeInsets.all(ChauffeurTheme.gapL),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.stretch,
               children: [
-                Container(
-                  width: 48,
-                  height: 48,
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFF6B00),
-                    shape: BoxShape.circle,
-                  ),
-                  alignment: Alignment.center,
-                  child: Text(
-                    initiales,
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 16,
-                    ),
-                  ),
-                ),
-                const SizedBox(width: 14),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
+                ChauffeurCard(
+                  child: Row(
                     children: [
-                      const Text(
-                        'Mon profil',
-                        style: TextStyle(
-                            fontSize: 14,
-                            fontWeight: FontWeight.w500,
-                            color: Color(0xFF0A0A0A)),
+                      Container(
+                        width: 48,
+                        height: 48,
+                        decoration: const BoxDecoration(
+                          color: ChauffeurTheme.orangeDeep,
+                          shape: BoxShape.circle,
+                        ),
+                        alignment: Alignment.center,
+                        child: Text(
+                          _initiales(nom),
+                          style: theme.textTheme.titleMedium?.copyWith(
+                            color: theme.colorScheme.onPrimary,
+                          ),
+                        ),
                       ),
-                      const SizedBox(height: 2),
-                      Text(
-                        email,
-                        style: const TextStyle(fontSize: 12, color: Colors.black54),
+                      const SizedBox(width: ChauffeurTheme.gapM),
+                      Expanded(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              afficheNom,
+                              style: theme.textTheme.titleMedium,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                            ),
+                            if (email.isNotEmpty) ...[
+                              const SizedBox(height: ChauffeurTheme.gapXs),
+                              Text(
+                                email,
+                                style: theme.textTheme.bodySmall,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                              ),
+                            ],
+                            if (telephone != null &&
+                                telephone.isNotEmpty) ...[
+                              const SizedBox(height: ChauffeurTheme.gapXs),
+                              Text(
+                                telephone,
+                                style: theme.textTheme.bodySmall,
+                              ),
+                            ],
+                            if (typeVehicule != null &&
+                                typeVehicule.isNotEmpty) ...[
+                              const SizedBox(height: ChauffeurTheme.gapS),
+                              Align(
+                                alignment: Alignment.centerLeft,
+                                child: ChauffeurTag(label: typeVehicule),
+                              ),
+                            ],
+                          ],
+                        ),
                       ),
                     ],
+                  ),
+                ),
+                const SizedBox(height: ChauffeurTheme.gapXl),
+                const ChauffeurSection(
+                  title: 'Compte',
+                  children: [
+                    ChauffeurOption(
+                      icon: Icons.person_outline,
+                      label: 'Modifier mon profil',
+                      trailing: ChauffeurTag(label: 'Bientôt'),
+                    ),
+                    ChauffeurOption(
+                      icon: Icons.directions_car_outlined,
+                      label: 'Mon véhicule',
+                      trailing: ChauffeurTag(label: 'Bientôt'),
+                    ),
+                    ChauffeurOption(
+                      icon: Icons.lock_outline,
+                      label: 'Changer le mot de passe',
+                      trailing: ChauffeurTag(label: 'Bientôt'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ChauffeurTheme.gapL),
+                const ChauffeurSection(
+                  title: 'Préférences',
+                  children: [
+                    ChauffeurOption(
+                      icon: Icons.notifications_outlined,
+                      label: 'Notifications',
+                      trailing: ChauffeurTag(label: 'Bientôt'),
+                    ),
+                    ChauffeurOption(
+                      icon: Icons.language_outlined,
+                      label: 'Langue',
+                      trailing: ChauffeurTag(label: 'Bientôt'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ChauffeurTheme.gapL),
+                const ChauffeurSection(
+                  title: 'Support',
+                  children: [
+                    ChauffeurOption(
+                      icon: Icons.help_outline,
+                      label: 'Centre d\'aide',
+                      trailing: ChauffeurTag(label: 'Bientôt'),
+                    ),
+                    ChauffeurOption(
+                      icon: Icons.info_outline,
+                      label: 'À propos de Transit CI',
+                      trailing: ChauffeurTag(label: 'Bientôt'),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: ChauffeurTheme.gapXxl),
+                SizedBox(
+                  width: double.infinity,
+                  child: OutlinedButton.icon(
+                    onPressed: () => _deconnexion(context),
+                    icon: const Icon(Icons.logout, size: 18),
+                    label: const Text('Se déconnecter'),
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 20),
-          _section('Compte', [
-            _option(Icons.person_outline, 'Modifier mon profil'),
-            _option(Icons.directions_car_outlined, 'Mon véhicule'),
-            _option(Icons.lock_outline, 'Changer le mot de passe'),
-          ]),
-          const SizedBox(height: 16),
-          _section('Préférences', [
-            _option(Icons.notifications_outlined, 'Notifications'),
-            _option(Icons.language_outlined, 'Langue'),
-          ]),
-          const SizedBox(height: 16),
-          _section('Support', [
-            _option(Icons.help_outline, 'Centre d\'aide'),
-            _option(Icons.info_outline, 'À propos de Transit CI'),
-          ]),
-          const SizedBox(height: 24),
-          Builder(
-            builder: (ctx) => OutlinedButton.icon(
-              onPressed: () => _deconnexion(ctx),
-              icon: const Icon(Icons.logout, size: 18, color: Color(0xFFFF6B00)),
-              label: const Text(
-                'Se déconnecter',
-                style: TextStyle(color: Color(0xFFFF6B00)),
-              ),
-              style: OutlinedButton.styleFrom(
-                minimumSize: const Size(double.infinity, 48),
-                side: const BorderSide(color: Color(0xFFFF6B00)),
-                shape: RoundedRectangleBorder(
-                  borderRadius: BorderRadius.circular(12),
-                ),
-              ),
-            ),
-          ),
         ],
-      ),
-    );
-  }
-
-  Widget _section(String titre, List<Widget> options) {
-    return Column(
-      crossAxisAlignment: CrossAxisAlignment.start,
-      children: [
-        Padding(
-          padding: const EdgeInsets.only(left: 4, bottom: 8),
-          child: Text(
-            titre,
-            style: const TextStyle(fontSize: 12, color: Colors.black54, fontWeight: FontWeight.w500),
-          ),
-        ),
-        Container(
-          decoration: BoxDecoration(
-            color: Colors.white,
-            borderRadius: BorderRadius.circular(14),
-            border: Border.all(color: Colors.black12, width: 0.5),
-          ),
-          child: Column(children: options),
-        ),
-      ],
-    );
-  }
-
-  Widget _option(IconData icone, String label) {
-    return InkWell(
-      onTap: () {},
-      child: Padding(
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 14),
-        child: Row(
-          children: [
-            Icon(icone, size: 19, color: Colors.black54),
-            const SizedBox(width: 14),
-            Expanded(
-              child: Text(label, style: const TextStyle(fontSize: 13)),
-            ),
-            const Icon(Icons.chevron_right, size: 18, color: Colors.grey),
-          ],
-        ),
       ),
     );
   }

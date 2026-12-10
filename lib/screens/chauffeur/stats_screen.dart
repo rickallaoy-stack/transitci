@@ -1,8 +1,14 @@
 import 'package:flutter/material.dart';
+
 import '../../services/chauffeur_service.dart';
+import 'chauffeur_theme.dart';
+import 'widgets/chauffeur_ui.dart';
 
 class StatsScreen extends StatefulWidget {
-  const StatsScreen({super.key});
+  const StatsScreen({super.key, this.revision = 0});
+
+  /// Incrémenté par la garde quand l'onglet est sélectionné.
+  final int revision;
 
   @override
   State<StatsScreen> createState() => _StatsScreenState();
@@ -11,6 +17,7 @@ class StatsScreen extends StatefulWidget {
 class _StatsScreenState extends State<StatsScreen> {
   final ChauffeurService _service = ChauffeurService();
   bool _chargement = true;
+  String? _erreur;
 
   int _trajetsAujourdhui = 0;
   double _gainsAujourdhui = 0;
@@ -24,13 +31,27 @@ class _StatsScreenState extends State<StatsScreen> {
     _charger();
   }
 
+  @override
+  void didUpdateWidget(covariant StatsScreen oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.revision != oldWidget.revision) {
+      _charger();
+    }
+  }
+
   Future<void> _charger() async {
-    setState(() => _chargement = true);
+    if (mounted) {
+      setState(() {
+        _chargement = true;
+        _erreur = null;
+      });
+    }
     try {
       final stats = await _service.recupererStatsJour();
       final note = await _service.recupererNoteMoyenne();
       final temps = await _service.recupererTempsActifMinutes();
 
+      if (!mounted) return;
       setState(() {
         _trajetsAujourdhui = stats['nombre_trajets'] as int;
         _gainsAujourdhui = (stats['gains_jour'] as num).toDouble();
@@ -40,6 +61,9 @@ class _StatsScreenState extends State<StatsScreen> {
       });
     } catch (e) {
       debugPrint('Erreur chargement stats: $e');
+      if (mounted) {
+        setState(() => _erreur = 'Impossible de charger vos statistiques.');
+      }
     }
     if (mounted) setState(() => _chargement = false);
   }
@@ -63,98 +87,122 @@ class _StatsScreenState extends State<StatsScreen> {
 
   @override
   Widget build(BuildContext context) {
-    return Scaffold(
-      backgroundColor: const Color(0xFFF5F4F0),
-      appBar: AppBar(
-        title: const Text('Statistiques'),
-        backgroundColor: const Color(0xFFF5F4F0),
-        elevation: 0,
-        foregroundColor: Colors.black87,
-      ),
+    return ChauffeurRootScaffold(
+      title: 'Statistiques',
       body: _chargement
           ? const Center(child: CircularProgressIndicator())
           : RefreshIndicator(
               onRefresh: _charger,
               child: ListView(
-                padding: const EdgeInsets.all(16),
                 children: [
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _carteStat(
-                          icone: Icons.payments_outlined,
-                          couleur: const Color(0xFFFF6B00),
-                          label: 'Gains aujourd\'hui',
-                          valeur: '${_formatNumber(_gainsAujourdhui, fractionDigits: 0)} F',
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _carteStat(
-                          icone: Icons.local_taxi_outlined,
-                          couleur: const Color(0xFFFFA758),
-                          label: 'Trajets',
-                          valeur: '$_trajetsAujourdhui',
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 10),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: _carteStat(
-                          icone: Icons.access_time,
-                          couleur: const Color(0xFF854F0B),
-                          label: 'Temps actif',
-                          valeur: _formaterTempsActif(),
-                        ),
-                      ),
-                      const SizedBox(width: 10),
-                      Expanded(
-                        child: _carteStat(
-                          icone: Icons.star_border,
-                          couleur: const Color(0xFFD4A017),
-                          label: 'Note moyenne',
-                          valeur: _noteMoyenne > 0
-                              ? _formatNumber(_noteMoyenne, fractionDigits: 1)
-                              : '—',
-                          sousTexte: '$_nombreAvis avis',
-                        ),
-                      ),
-                    ],
-                  ),
-                  const SizedBox(height: 20),
-                  Container(
-                    padding: const EdgeInsets.all(16),
-                    decoration: BoxDecoration(
-                      color: Colors.white,
-                      borderRadius: BorderRadius.circular(14),
-                      border: Border.all(color: Colors.black12, width: 0.5),
-                    ),
-                    child: Column(
-                      crossAxisAlignment: CrossAxisAlignment.start,
-                      children: [
-                        const Text(
-                          'Revenu moyen par trajet',
-                          style: TextStyle(fontSize: 13, color: Colors.black54),
-                        ),
-                        const SizedBox(height: 6),
-                        Text(
-                          _trajetsAujourdhui > 0
-                              ? '${_formatNumber(_gainsAujourdhui / _trajetsAujourdhui, fractionDigits: 0)} F'
-                              : '— F',
-                          style: const TextStyle(
-                            fontSize: 22,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ],
-                    ),
+                  ChauffeurContent(
+                    maxWidth: ChauffeurTheme.maxContentWidth,
+                    padding: const EdgeInsets.all(ChauffeurTheme.gapL),
+                    child: _erreur != null
+                        ? ChauffeurCard(
+                            child: ChauffeurEmptyState(
+                              icon: Icons.cloud_off_outlined,
+                              message: _erreur!,
+                              actionLabel: 'Réessayer',
+                              onAction: _charger,
+                            ),
+                          )
+                        : _buildContenu(),
                   ),
                 ],
               ),
             ),
+    );
+  }
+
+  Widget _buildContenu() {
+    final aucunTrajet = _trajetsAujourdhui == 0 &&
+        _gainsAujourdhui == 0 &&
+        _tempsActifMinutes == 0;
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Row(
+          children: [
+            Expanded(
+              child: _carteStat(
+                icone: Icons.payments_outlined,
+                couleur: ChauffeurTheme.orangeDeep,
+                label: 'Gains aujourd\'hui',
+                valeur:
+                    '${_formatNumber(_gainsAujourdhui, fractionDigits: 0)} F',
+              ),
+            ),
+            const SizedBox(width: ChauffeurTheme.gapM),
+            Expanded(
+              child: _carteStat(
+                icone: Icons.local_taxi_outlined,
+                couleur: ChauffeurTheme.orangeText,
+                label: 'Trajets',
+                valeur: '$_trajetsAujourdhui',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: ChauffeurTheme.gapM),
+        Row(
+          children: [
+            Expanded(
+              child: _carteStat(
+                icone: Icons.access_time,
+                couleur: ChauffeurTheme.success,
+                label: 'Temps actif',
+                valeur: _formaterTempsActif(),
+              ),
+            ),
+            const SizedBox(width: ChauffeurTheme.gapM),
+            Expanded(
+              child: _carteStat(
+                icone: Icons.star_border,
+                couleur: ChauffeurTheme.warning,
+                label: 'Note moyenne',
+                valeur: _noteMoyenne > 0
+                    ? _formatNumber(_noteMoyenne, fractionDigits: 1)
+                    : '—',
+                sousTexte: '$_nombreAvis avis',
+              ),
+            ),
+          ],
+        ),
+        const SizedBox(height: ChauffeurTheme.gapXl),
+        ChauffeurCard(
+          child: _buildRevenuMoyen(context),
+        ),
+        if (aucunTrajet) ...[
+          const SizedBox(height: ChauffeurTheme.gapM),
+          const ChauffeurCard(
+            child: ChauffeurEmptyState(
+              icon: Icons.insights_outlined,
+              message: 'Aucun trajet aujourd\'hui — vos statistiques '
+                  'apparaîtront après votre premier trajet.',
+            ),
+          ),
+        ],
+      ],
+    );
+  }
+
+  Widget _buildRevenuMoyen(BuildContext context) {
+    final theme = Theme.of(context);
+
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Text('Revenu moyen par trajet', style: theme.textTheme.bodySmall),
+        const SizedBox(height: ChauffeurTheme.gapS),
+        Text(
+          _trajetsAujourdhui > 0
+              ? '${_formatNumber(_gainsAujourdhui / _trajetsAujourdhui, fractionDigits: 0)} F'
+              : '— F',
+          style: theme.textTheme.headlineSmall,
+        ),
+      ],
     );
   }
 
@@ -165,28 +213,21 @@ class _StatsScreenState extends State<StatsScreen> {
     required String valeur,
     String? sousTexte,
   }) {
-    return Container(
+    final theme = Theme.of(context);
+
+    return ChauffeurCard(
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: Colors.white,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(color: Colors.black12, width: 0.5),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icone, size: 18, color: couleur),
-          const SizedBox(height: 8),
-          Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54)),
-          const SizedBox(height: 2),
-          Text(valeur,
-              style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF0A0A0A))),
+          const SizedBox(height: ChauffeurTheme.gapS),
+          Text(label, style: theme.textTheme.labelSmall),
+          const SizedBox(height: ChauffeurTheme.gapXs),
+          Text(valeur, style: theme.textTheme.headlineSmall),
           if (sousTexte != null) ...[
-            const SizedBox(height: 2),
-            Text(sousTexte, style: const TextStyle(fontSize: 11, color: Colors.black38)),
+            const SizedBox(height: ChauffeurTheme.gapXs),
+            Text(sousTexte, style: theme.textTheme.labelSmall),
           ],
         ],
       ),

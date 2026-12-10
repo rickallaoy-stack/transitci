@@ -2,10 +2,16 @@ import 'dart:async';
 import 'package:flutter/material.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
+
 import '../../services/chauffeur_service.dart';
+import 'chauffeur_theme.dart';
+import 'widgets/chauffeur_ui.dart';
 
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.nom});
+
+  /// Nom du chauffeur chargé par la garde, pour l'en-tête.
+  final String? nom;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -50,13 +56,13 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     ]);
     _ecouterActivitesTempsReel();
     _ecouterTrajetsTempsReel();
-    setState(() => _chargementInitial = false);
+    if (mounted) setState(() => _chargementInitial = false);
   }
 
   Future<void> _chargerLignes() async {
     try {
       final lignes = await _service.recupererLignes();
-      setState(() => _lignes = lignes);
+      if (mounted) setState(() => _lignes = lignes);
     } catch (e) {
       debugPrint('Erreur chargement lignes: $e');
     }
@@ -69,6 +75,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
       final temps = await _service.recupererTempsActifMinutes();
       final activites = await _service.recupererActivitesRecentes();
 
+      if (!mounted) return;
       setState(() {
         _gainsAujourdhui = (stats['gains_jour'] as num).toDouble();
         _nombreTrajets = stats['nombre_trajets'] as int;
@@ -193,7 +200,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   void _afficherMessage(String message) {
     if (!mounted) return;
-    ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(message)));
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text(message)),
+    );
   }
 
   Future<void> _envoyerPosition() async {
@@ -243,6 +252,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return '${heures}h${minutes.toString().padLeft(2, '0')}';
   }
 
+  String _initiales() {
+    final source = (widget.nom?.trim().isNotEmpty ?? false)
+        ? widget.nom!.trim()
+        : (supabase.auth.currentUser?.email ?? '');
+    if (source.isEmpty) return '??';
+    final parties =
+        source.split(RegExp(r'\s+')).where((p) => p.isNotEmpty).toList();
+    if (parties.length >= 2) {
+      return (parties[0][0] + parties[1][0]).toUpperCase();
+    }
+    return source.substring(0, source.length >= 2 ? 2 : 1).toUpperCase();
+  }
+
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
     super.didChangeAppLifecycleState(state);
@@ -286,7 +308,6 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F4F0),
       body: SafeArea(
         child: _chargementInitial
             ? const Center(child: CircularProgressIndicator())
@@ -294,18 +315,14 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 onRefresh: _chargerStats,
                 child: SingleChildScrollView(
                   physics: const AlwaysScrollableScrollPhysics(),
-                  child: Padding(
-                    padding: const EdgeInsets.all(16),
-                    child: Container(
-                      decoration: BoxDecoration(
-                        color: Colors.white,
-                        borderRadius: BorderRadius.circular(20),
-                        border: Border.all(color: Colors.black12, width: 0.5),
-                      ),
-                      clipBehavior: Clip.antiAlias,
+                  child: ChauffeurContent(
+                    maxWidth: ChauffeurTheme.maxContentWidth,
+                    padding: const EdgeInsets.all(ChauffeurTheme.gapL),
+                    child: ChauffeurCard(
+                      padding: EdgeInsets.zero,
                       child: Column(
                         children: [
-                              _buildHeader(),
+                          _buildHeader(),
                           _buildBody(),
                         ],
                       ),
@@ -319,14 +336,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
 
   // ---------- En-tête ----------
   Widget _buildHeader() {
-    final email = supabase.auth.currentUser?.email ?? '';
-    final initiales = email.isNotEmpty ? email.substring(0, 2).toUpperCase() : '??';
+    final theme = Theme.of(context);
+    final onHeader = theme.colorScheme.onPrimary;
 
     return Container(
-      padding: const EdgeInsets.fromLTRB(18, 18, 18, 22),
+      padding: const EdgeInsets.fromLTRB(
+        ChauffeurTheme.gapXl,
+        ChauffeurTheme.gapXl,
+        ChauffeurTheme.gapXl,
+        ChauffeurTheme.gapXxl,
+      ),
       decoration: const BoxDecoration(
         gradient: LinearGradient(
-          colors: [Color(0xFFFF6B00), Color(0xFFFF8C3D)],
+          colors: [ChauffeurTheme.orangeDeep, ChauffeurTheme.orangeDeepest],
           begin: Alignment.topLeft,
           end: Alignment.bottomRight,
         ),
@@ -343,42 +365,49 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     width: 30,
                     height: 30,
                     decoration: BoxDecoration(
-                      color: const Color(0x33FFFFFF),
-                      borderRadius: BorderRadius.circular(8),
+                      color: onHeader.withValues(alpha: 0.18),
+                      borderRadius:
+                          BorderRadius.circular(ChauffeurTheme.radiusM),
                     ),
-                    child: const Icon(Icons.directions_car_filled,
-                        color: Colors.white, size: 17),
+                    child: Icon(
+                      Icons.directions_car_filled,
+                      color: onHeader,
+                      size: 17,
+                    ),
                   ),
-                  const SizedBox(width: 8),
-                  const Text(
+                  const SizedBox(width: ChauffeurTheme.gapS),
+                  Text(
                     'Transit CI Pro',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontWeight: FontWeight.w500,
-                      fontSize: 15,
+                    style: theme.textTheme.labelLarge?.copyWith(
+                      color: onHeader,
                     ),
                   ),
                 ],
               ),
               Row(
                 children: [
-                  const Icon(Icons.notifications_outlined,
-                      color: Colors.white, size: 18),
-                  const SizedBox(width: 10),
+                  IconButton(
+                    tooltip: 'Notifications',
+                    onPressed: () =>
+                        _afficherMessage('Notifications bientôt disponibles.'),
+                    icon: const Icon(Icons.notifications_outlined, size: 18),
+                    color: onHeader,
+                    visualDensity: VisualDensity.compact,
+                  ),
+                  const SizedBox(width: ChauffeurTheme.gapXs),
                   Container(
                     width: 32,
                     height: 32,
-                    decoration: const BoxDecoration(
-                      color: Color(0x40FFFFFF),
+                    decoration: BoxDecoration(
+                      color: onHeader.withValues(alpha: 0.22),
                       shape: BoxShape.circle,
                     ),
                     alignment: Alignment.center,
                     child: Text(
-                      initiales,
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+                      _initiales(),
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: onHeader,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ),
@@ -386,45 +415,51 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               ),
             ],
           ),
-          const SizedBox(height: 14),
+          const SizedBox(height: ChauffeurTheme.gapM),
           Row(
             crossAxisAlignment: CrossAxisAlignment.end,
             mainAxisAlignment: MainAxisAlignment.spaceBetween,
             children: [
-              const Column(
-                crossAxisAlignment: CrossAxisAlignment.start,
-                children: [
-                  Text(
-                    'Bonjour',
-                    style: TextStyle(color: Colors.white70, fontSize: 12),
-                  ),
-                  SizedBox(height: 2),
-                  Text(
-                    'Prêt à démarrer ?',
-                    style: TextStyle(
-                      color: Colors.white,
-                      fontSize: 19,
-                      fontWeight: FontWeight.w500,
+              Expanded(
+                child: Column(
+                  crossAxisAlignment: CrossAxisAlignment.start,
+                  children: [
+                    Text(
+                      'Bonjour',
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        color: onHeader,
+                      ),
                     ),
-                  ),
-                ],
+                    const SizedBox(height: ChauffeurTheme.gapXs),
+                    Text(
+                      'Prêt à démarrer ?',
+                      style: theme.textTheme.headlineSmall?.copyWith(
+                        color: onHeader,
+                      ),
+                    ),
+                  ],
+                ),
               ),
               Container(
-                padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+                padding: const EdgeInsets.symmetric(
+                  horizontal: ChauffeurTheme.gapM,
+                  vertical: ChauffeurTheme.gapXs,
+                ),
                 decoration: BoxDecoration(
-                  color: const Color(0x33FFFFFF),
-                  borderRadius: BorderRadius.circular(20),
+                  color: onHeader.withValues(alpha: 0.18),
+                  borderRadius: BorderRadius.circular(ChauffeurTheme.radiusPill),
                 ),
                 child: Row(
                   children: [
-                    const Icon(Icons.star, color: Colors.white, size: 12),
-                    const SizedBox(width: 4),
+                    Icon(Icons.star, color: onHeader, size: 12),
+                    const SizedBox(width: ChauffeurTheme.gapXs),
                     Text(
-                      _noteChauffeur > 0 ? _formatNumber(_noteChauffeur, 1) : '—',
-                      style: const TextStyle(
-                        color: Colors.white,
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
+                      _noteChauffeur > 0
+                          ? _formatNumber(_noteChauffeur, 1)
+                          : '—',
+                      style: theme.textTheme.labelSmall?.copyWith(
+                        color: onHeader,
+                        fontWeight: FontWeight.w600,
                       ),
                     ),
                   ],
@@ -442,17 +477,22 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     return Transform.translate(
       offset: const Offset(0, -10),
       child: Padding(
-        padding: const EdgeInsets.fromLTRB(16, 0, 16, 20),
+        padding: const EdgeInsets.fromLTRB(
+          ChauffeurTheme.gapL,
+          0,
+          ChauffeurTheme.gapL,
+          ChauffeurTheme.gapXl,
+        ),
         child: Column(
           children: [
             _buildSelecteurLigne(),
-            const SizedBox(height: 18),
+            const SizedBox(height: ChauffeurTheme.gapL),
             _buildBoutonService(),
-            const SizedBox(height: 18),
+            const SizedBox(height: ChauffeurTheme.gapL),
             _buildStatsCards(),
-            const SizedBox(height: 14),
+            const SizedBox(height: ChauffeurTheme.gapM),
             _buildActiviteRecente(),
-            const SizedBox(height: 14),
+            const SizedBox(height: ChauffeurTheme.gapM),
             _buildBandeauConnexion(),
           ],
         ),
@@ -461,44 +501,63 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildSelecteurLigne() {
+    final theme = Theme.of(context);
+
     return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 4),
+      padding: const EdgeInsets.symmetric(
+        horizontal: ChauffeurTheme.gapM,
+        vertical: ChauffeurTheme.gapXs,
+      ),
       decoration: BoxDecoration(
-        color: const Color(0xFFF5F4F0),
-        borderRadius: BorderRadius.circular(14),
-        boxShadow: const [
-          BoxShadow(
-            color: Color(0x0F000000),
-            blurRadius: 3,
-            offset: Offset(0, 1),
-          ),
-        ],
+        color: ChauffeurTheme.surfaceMuted,
+        borderRadius: BorderRadius.circular(ChauffeurTheme.radiusField),
+        border: Border.all(color: ChauffeurTheme.border),
       ),
       child: Row(
         children: [
-          const Icon(Icons.alt_route, size: 18, color: Colors.black54),
-          const SizedBox(width: 10),
+          const Icon(
+            Icons.alt_route,
+            size: 18,
+            color: ChauffeurTheme.textTertiary,
+          ),
+          const SizedBox(width: ChauffeurTheme.gapS),
           Expanded(
             child: _lignes.isEmpty
-                ? const Padding(
-                    padding: EdgeInsets.symmetric(vertical: 12),
-                    child: Text('Aucune ligne disponible',
-                        style: TextStyle(color: Colors.black38, fontSize: 13)),
+                ? Padding(
+                    padding: const EdgeInsets.symmetric(
+                      vertical: ChauffeurTheme.gapM,
+                    ),
+                    child: Text(
+                      'Aucune ligne disponible',
+                      style: theme.textTheme.bodySmall,
+                    ),
                   )
                 : DropdownButtonHideUnderline(
                     child: DropdownButton<String>(
                       isExpanded: true,
                       value: _ligneSelectionnee,
-                      hint: const Text('Sélectionner votre ligne'),
+                      hint: Text(
+                        'Sélectionner votre ligne',
+                        style: theme.textTheme.bodyMedium,
+                      ),
+                      style: theme.textTheme.bodyMedium,
+                      dropdownColor: theme.colorScheme.surface,
+                      borderRadius:
+                          BorderRadius.circular(ChauffeurTheme.radiusField),
                       items: _lignes.map((ligne) {
                         return DropdownMenuItem<String>(
                           value: ligne['id'] as String,
-                          child: Text(ligne['nom'] as String),
+                          child: Text(
+                            ligne['nom'] as String,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                          ),
                         );
                       }).toList(),
                       onChanged: _enService
                           ? null
-                          : (value) => setState(() => _ligneSelectionnee = value),
+                          : (value) =>
+                              setState(() => _ligneSelectionnee = value),
                     ),
                   ),
           ),
@@ -508,39 +567,42 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildBoutonService() {
-    final couleurFond = _enService
-        ? const Color(0xFFFCEBEB)
-        : const Color(0xFFFFEDD9);
-    final couleurPlein = _enService
-        ? const Color(0xFFE24B4A)
-        : const Color(0xFFFF6B00);
+    final theme = Theme.of(context);
+    final onFilled = theme.colorScheme.onPrimary;
+    final couleurFond =
+        _enService ? ChauffeurTheme.dangerSoft : ChauffeurTheme.orangeTint;
+    final couleurPlein =
+        _enService ? ChauffeurTheme.danger : ChauffeurTheme.orangeDeep;
 
     return Column(
       children: [
         GestureDetector(
           onTap: _toggleService,
           child: SizedBox(
-            width: 158,
-            height: 158,
+            width: ChauffeurTheme.serviceButtonSize,
+            height: ChauffeurTheme.serviceButtonSize,
             child: Stack(
               alignment: Alignment.center,
               children: [
                 Container(
-                  width: 158,
-                  height: 158,
-                  decoration: BoxDecoration(color: couleurFond, shape: BoxShape.circle),
+                  width: ChauffeurTheme.serviceButtonSize,
+                  height: ChauffeurTheme.serviceButtonSize,
+                  decoration: BoxDecoration(
+                    color: couleurFond,
+                    shape: BoxShape.circle,
+                  ),
                 ),
                 Container(
-                  width: 138,
-                  height: 138,
+                  width: ChauffeurTheme.serviceButtonInnerSize,
+                  height: ChauffeurTheme.serviceButtonInnerSize,
                   decoration: BoxDecoration(
                     color: couleurPlein,
                     shape: BoxShape.circle,
-                    boxShadow: const [
+                    boxShadow: [
                       BoxShadow(
-                        color: Color(0x1F000000),
+                        color: couleurPlein.withValues(alpha: 0.28),
                         blurRadius: 16,
-                        offset: Offset(0, 4),
+                        offset: const Offset(0, 4),
                       ),
                     ],
                   ),
@@ -548,18 +610,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     mainAxisAlignment: MainAxisAlignment.center,
                     children: [
                       Icon(
-                        _enService ? Icons.stop_rounded : Icons.play_arrow_rounded,
-                        color: Colors.white,
+                        _enService
+                            ? Icons.stop_rounded
+                            : Icons.play_arrow_rounded,
+                        color: onFilled,
                         size: 34,
                       ),
-                      const SizedBox(height: 8),
+                      const SizedBox(height: ChauffeurTheme.gapS),
                       Text(
                         _enService ? 'En service' : 'Démarrer',
-                        style: const TextStyle(
-                          color: Colors.white,
-                          fontSize: 13,
-                          fontWeight: FontWeight.w500,
-                          letterSpacing: 0.3,
+                        style: theme.textTheme.labelLarge?.copyWith(
+                          color: onFilled,
                         ),
                       ),
                     ],
@@ -569,7 +630,7 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
             ),
           ),
         ),
-        const SizedBox(height: 14),
+        const SizedBox(height: ChauffeurTheme.gapM),
         Row(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
@@ -577,16 +638,21 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
               width: 7,
               height: 7,
               decoration: BoxDecoration(
-                color: _enService ? Colors.green : Colors.grey,
+                color: _enService
+                    ? ChauffeurTheme.success
+                    : ChauffeurTheme.textTertiary,
                 shape: BoxShape.circle,
               ),
             ),
-            const SizedBox(width: 8),
-            Text(
-              _enService
-                  ? 'En service — ${_nomLigneSelectionnee()}'
-                  : 'Hors service',
-              style: const TextStyle(fontSize: 13, color: Colors.black54),
+            const SizedBox(width: ChauffeurTheme.gapS),
+            Flexible(
+              child: Text(
+                _enService
+                    ? 'En service — ${_nomLigneSelectionnee()}'
+                    : 'Hors service',
+                style: theme.textTheme.bodySmall,
+                overflow: TextOverflow.ellipsis,
+              ),
             ),
           ],
         ),
@@ -600,19 +666,19 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
         Expanded(
           child: _statCard(
             icone: Icons.payments_outlined,
-            couleurIcone: const Color(0xFFFF6B00),
+            couleurIcone: ChauffeurTheme.orangeDeep,
             label: 'Gains aujourd\'hui',
             valeur: '${_formatNumber(_gainsAujourdhui, 0)} F',
           ),
         ),
-        const SizedBox(width: 10),
+        const SizedBox(width: ChauffeurTheme.gapM),
         Expanded(
           child: _statCard(
-            icone: Icons.location_on_outlined,
-            couleurIcone: const Color(0xFFFFA758),
-            label: 'Trajets',
-            valeur: '$_nombreTrajets',
-            note: 'temps actif ${_formaterTempsActif()}',
+            icone: Icons.timer_outlined,
+            couleurIcone: ChauffeurTheme.orangeText,
+            label: 'Temps actif',
+            valeur: _formaterTempsActif(),
+            note: '$_nombreTrajets trajets',
           ),
         ),
       ],
@@ -626,27 +692,24 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
     required String valeur,
     String? note,
   }) {
-    return Container(
+    final theme = Theme.of(context);
+
+    return ChauffeurCard(
+      color: ChauffeurTheme.surfaceMuted,
+      border: false,
+      radius: ChauffeurTheme.radiusField,
       padding: const EdgeInsets.all(14),
-      decoration: BoxDecoration(
-        color: const Color(0xFFF5F4F0),
-        borderRadius: BorderRadius.circular(14),
-      ),
       child: Column(
         crossAxisAlignment: CrossAxisAlignment.start,
         children: [
           Icon(icone, size: 16, color: couleurIcone),
-          const SizedBox(height: 8),
-          Text(label, style: const TextStyle(fontSize: 11, color: Colors.black54)),
-          const SizedBox(height: 2),
-          Text(valeur,
-              style: const TextStyle(
-                  fontSize: 19,
-                  fontWeight: FontWeight.w500,
-                  color: Color(0xFF0A0A0A))),
+          const SizedBox(height: ChauffeurTheme.gapS),
+          Text(label, style: theme.textTheme.labelSmall),
+          const SizedBox(height: ChauffeurTheme.gapXs),
+          Text(valeur, style: theme.textTheme.headlineSmall),
           if (note != null) ...[
-            const SizedBox(height: 4),
-            Text(note, style: const TextStyle(fontSize: 11, color: Colors.black38)),
+            const SizedBox(height: ChauffeurTheme.gapXs),
+            Text(note, style: theme.textTheme.labelSmall),
           ],
         ],
       ),
@@ -654,20 +717,17 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildActiviteRecente() {
+    final theme = Theme.of(context);
+
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
-        const Text('Activité récente',
-            style: TextStyle(
-                fontSize: 13,
-                fontWeight: FontWeight.w500,
-                color: Color(0xFF0A0A0A))),
-        const SizedBox(height: 8),
+        Text('Activité récente', style: theme.textTheme.titleSmall),
+        const SizedBox(height: ChauffeurTheme.gapS),
         if (_activitesRecentes.isEmpty)
-          const Padding(
-            padding: EdgeInsets.symmetric(vertical: 12),
-            child: Text('Aucune activité pour le moment',
-                style: TextStyle(fontSize: 12, color: Colors.black38)),
+          const ChauffeurEmptyState(
+            icon: Icons.history,
+            message: 'Aucune activité pour le moment',
           )
         else
           ..._activitesRecentes.map((activite) {
@@ -679,9 +739,16 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                 : num.tryParse(montant?.toString() ?? '');
 
             return Container(
-              padding: const EdgeInsets.symmetric(vertical: 8),
+              padding: const EdgeInsets.symmetric(
+                vertical: ChauffeurTheme.gapS,
+              ),
               decoration: const BoxDecoration(
-                border: Border(bottom: BorderSide(color: Colors.black12, width: 0.5)),
+                border: Border(
+                  bottom: BorderSide(
+                    color: ChauffeurTheme.border,
+                    width: 0.5,
+                  ),
+                ),
               ),
               child: Row(
                 children: [
@@ -690,8 +757,8 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                     height: 28,
                     decoration: BoxDecoration(
                       color: estTrajet
-                          ? const Color(0xFFFFEDD9)
-                          : const Color(0xFFFFF3EA),
+                          ? ChauffeurTheme.orangeTint
+                          : ChauffeurTheme.orangeTintAlt,
                       shape: BoxShape.circle,
                     ),
                     alignment: Alignment.center,
@@ -699,22 +766,25 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                       estTrajet ? Icons.check : Icons.info_outline,
                       size: 14,
                       color: estTrajet
-                          ? const Color(0xFFFF6B00)
-                          : const Color(0xFFFFA758),
+                          ? ChauffeurTheme.orangeDeep
+                          : ChauffeurTheme.orangeText,
                     ),
                   ),
-                  const SizedBox(width: 10),
+                  const SizedBox(width: ChauffeurTheme.gapS),
                   Expanded(
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(activite['titre'] as String,
-                            style: const TextStyle(
-                                fontSize: 12, color: Color(0xFF0A0A0A))),
-                        const SizedBox(height: 1),
+                        Text(
+                          activite['titre'] as String,
+                          style: theme.textTheme.bodySmall?.copyWith(
+                            color: ChauffeurTheme.textPrimary,
+                          ),
+                        ),
+                        const SizedBox(height: ChauffeurTheme.gapXs),
                         Text(
                           _formaterDate(activite['created_at'] as String),
-                          style: const TextStyle(fontSize: 11, color: Colors.black38),
+                          style: theme.textTheme.labelSmall,
                         ),
                       ],
                     ),
@@ -722,10 +792,9 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
                   if (montantFormatte != null)
                     Text(
                       '+${montantFormatte.toStringAsFixed(0)}F',
-                      style: const TextStyle(
-                        fontSize: 12,
-                        fontWeight: FontWeight.w500,
-                        color: Color(0xFF3B6D11),
+                      style: theme.textTheme.bodySmall?.copyWith(
+                        fontWeight: FontWeight.w600,
+                        color: ChauffeurTheme.orangeDeep,
                       ),
                     ),
                 ],
@@ -752,23 +821,32 @@ class _HomeScreenState extends State<HomeScreen> with WidgetsBindingObserver {
   }
 
   Widget _buildBandeauConnexion() {
+    final theme = Theme.of(context);
+
     return Container(
       width: double.infinity,
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      padding: const EdgeInsets.symmetric(
+        horizontal: ChauffeurTheme.gapM,
+        vertical: ChauffeurTheme.gapS,
+      ),
       decoration: BoxDecoration(
-        color: const Color(0xFFFFF3EA),
-        borderRadius: BorderRadius.circular(12),
+        color: ChauffeurTheme.orangeTintAlt,
+        borderRadius: BorderRadius.circular(ChauffeurTheme.radiusM),
       ),
       child: Row(
         children: [
-          const Icon(Icons.bolt, size: 16, color: Color(0xFFFF6B00)),
-          const SizedBox(width: 10),
+          const Icon(
+            Icons.bolt,
+            size: 16,
+            color: ChauffeurTheme.orangeDeep,
+          ),
+          const SizedBox(width: ChauffeurTheme.gapS),
           Expanded(
             child: Text(
               _enService
                   ? 'Connexion stable — position mise à jour toutes les 10s'
                   : 'GPS inactif — démarrez le service pour partager votre position',
-              style: const TextStyle(fontSize: 12, color: Color(0xFF6B4718)),
+              style: theme.textTheme.bodySmall,
             ),
           ),
         ],

@@ -4,12 +4,14 @@ import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
 import '../../services/chauffeur_service.dart';
+import 'chauffeur_theme.dart';
 import 'completer_profil_screen.dart';
-import 'home_screen.dart';
-import 'stats_screen.dart';
 import 'gains_screen.dart';
-import 'reglages_screen.dart';
+import 'home_screen.dart';
 import 'login_screen.dart';
+import 'reglages_screen.dart';
+import 'stats_screen.dart';
+import 'widgets/chauffeur_ui.dart';
 
 /// Garde d'accès de l'espace chauffeur.
 ///
@@ -28,18 +30,16 @@ class ChauffeurNavigation extends StatefulWidget {
 
 class _ChauffeurNavigationState extends State<ChauffeurNavigation> {
   int _indexActuel = 0;
+  int _revisionStats = 0;
+  int _revisionGains = 0;
+
   StreamSubscription<AuthState>? _authSubscription;
   final ChauffeurService _service = ChauffeurService();
 
   _EtatChauffeur _etat = _EtatChauffeur.chargement;
   String? _erreur;
-
-  final List<Widget> _ecrans = const [
-    HomeScreen(),
-    StatsScreen(),
-    GainsScreen(),
-    ReglagesScreen(),
-  ];
+  Map<String, dynamic>? _profil;
+  String _email = '';
 
   @override
   void initState() {
@@ -62,7 +62,11 @@ class _ChauffeurNavigationState extends State<ChauffeurNavigation> {
 
     if (auth.currentSession == null) {
       if (!mounted) return;
-      setState(() => _etat = _EtatChauffeur.nonConnecte);
+      setState(() {
+        _profil = null;
+        _email = '';
+        _etat = _EtatChauffeur.nonConnecte;
+      });
       return;
     }
 
@@ -77,6 +81,8 @@ class _ChauffeurNavigationState extends State<ChauffeurNavigation> {
       final profil = await _service.profilChauffeur();
       if (!mounted) return;
       setState(() {
+        _profil = profil;
+        _email = auth.currentUser?.email ?? '';
         _etat = profil == null
             ? _EtatChauffeur.profilManquant
             : _EtatChauffeur.pret;
@@ -91,9 +97,24 @@ class _ChauffeurNavigationState extends State<ChauffeurNavigation> {
   }
 
   Future<void> _seDeconnecter() async {
+    // Supprime la position live et clôt les sessions AVANT signOut :
+    // après la déconnexion, la RLS interdit toute écriture.
+    await _service.arreterProprement();
     await Supabase.instance.client.auth.signOut();
     if (!mounted) return;
-    setState(() => _etat = _EtatChauffeur.nonConnecte);
+    setState(() {
+      _profil = null;
+      _email = '';
+      _etat = _EtatChauffeur.nonConnecte;
+    });
+  }
+
+  void _changerOnglet(int index) {
+    setState(() {
+      _indexActuel = index;
+      if (index == 1) _revisionStats++;
+      if (index == 2) _revisionGains++;
+    });
   }
 
   @override
@@ -108,7 +129,10 @@ class _ChauffeurNavigationState extends State<ChauffeurNavigation> {
         return const LoginScreen();
 
       case _EtatChauffeur.profilManquant:
-        return CompleterProfilScreen(onProfilCree: _verifierAcces);
+        return CompleterProfilScreen(
+          onProfilCree: _verifierAcces,
+          email: _email,
+        );
 
       case _EtatChauffeur.erreur:
         return _buildErreur();
@@ -119,42 +143,45 @@ class _ChauffeurNavigationState extends State<ChauffeurNavigation> {
   }
 
   Widget _buildErreur() {
+    final theme = Theme.of(context);
+
     return Scaffold(
-      backgroundColor: const Color(0xFFF5F4F0),
       body: SafeArea(
         child: Center(
-          child: Padding(
-            padding: const EdgeInsets.all(24),
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                const Icon(Icons.cloud_off_outlined,
-                    size: 46, color: Colors.black38),
-                const SizedBox(height: 12),
-                const Text(
-                  'Impossible de vérifier votre profil chauffeur.',
-                  textAlign: TextAlign.center,
-                  style: TextStyle(fontWeight: FontWeight.w600),
-                ),
-                const SizedBox(height: 8),
-                Text(
-                  _erreur ?? 'Erreur inconnue',
-                  textAlign: TextAlign.center,
-                  style: const TextStyle(fontSize: 12, color: Colors.black54),
-                ),
-                const SizedBox(height: 16),
-                FilledButton(
-                  onPressed: _verifierAcces,
-                  style: FilledButton.styleFrom(
-                    backgroundColor: const Color(0xFFFF6B00),
+          child: ChauffeurContent(
+            maxWidth: ChauffeurTheme.maxFormWidth,
+            child: ChauffeurCard(
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  const Icon(
+                    Icons.cloud_off_outlined,
+                    size: 46,
+                    color: ChauffeurTheme.textTertiary,
                   ),
-                  child: const Text('Réessayer'),
-                ),
-                TextButton(
-                  onPressed: _seDeconnecter,
-                  child: const Text('Se déconnecter'),
-                ),
-              ],
+                  const SizedBox(height: ChauffeurTheme.gapM),
+                  Text(
+                    'Impossible de vérifier votre profil chauffeur.',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.titleMedium,
+                  ),
+                  const SizedBox(height: ChauffeurTheme.gapS),
+                  Text(
+                    _erreur ?? 'Erreur inconnue',
+                    textAlign: TextAlign.center,
+                    style: theme.textTheme.bodySmall,
+                  ),
+                  const SizedBox(height: ChauffeurTheme.gapL),
+                  ChauffeurPrimaryButton(
+                    label: 'Réessayer',
+                    onPressed: _verifierAcces,
+                  ),
+                  TextButton(
+                    onPressed: _seDeconnecter,
+                    child: const Text('Se déconnecter'),
+                  ),
+                ],
+              ),
             ),
           ),
         ),
@@ -163,25 +190,31 @@ class _ChauffeurNavigationState extends State<ChauffeurNavigation> {
   }
 
   Widget _buildApplication() {
+    final ecrans = [
+      HomeScreen(nom: _profil?['nom'] as String?),
+      StatsScreen(revision: _revisionStats),
+      GainsScreen(revision: _revisionGains),
+      ReglagesScreen(
+        profil: _profil,
+        email: _email,
+        onSeDeconnecter: _seDeconnecter,
+      ),
+    ];
+
     return Scaffold(
       body: IndexedStack(
         index: _indexActuel,
-        children: _ecrans,
+        children: ecrans,
       ),
       bottomNavigationBar: Container(
         decoration: const BoxDecoration(
-          border: Border(top: BorderSide(color: Colors.black12, width: 0.5)),
+          border: Border(
+            top: BorderSide(color: ChauffeurTheme.border, width: 0.5),
+          ),
         ),
         child: BottomNavigationBar(
           currentIndex: _indexActuel,
-          onTap: (index) => setState(() => _indexActuel = index),
-          type: BottomNavigationBarType.fixed,
-          selectedItemColor: const Color(0xFFFF6B00),
-          unselectedItemColor: Colors.black38,
-          backgroundColor: Colors.white,
-          selectedFontSize: 11,
-          unselectedFontSize: 11,
-          elevation: 0,
+          onTap: _changerOnglet,
           items: const [
             BottomNavigationBarItem(
               icon: Icon(Icons.home_outlined),
