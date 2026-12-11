@@ -563,6 +563,26 @@ Future<void> _placerMarqueurs() async {
   final labelColor = _isNight ? '#FFFFFF' : '#101820';
   final haloColor = _isNight ? '#101820' : '#FFFFFF';
 
+  // Marqueur POINT DE DÉPART fixe de l'itinéraire
+  final startLat = _userLat ??
+      (widget.trajet.segments.isNotEmpty
+          ? widget.trajet.segments.first.deLatitude
+          : null);
+  final startLon = _userLon ??
+      (widget.trajet.segments.isNotEmpty
+          ? widget.trajet.segments.first.deLongitude
+          : null);
+  if (startLat != null && startLon != null) {
+    final departPin = await _annotationManager!.addMarker(
+      id: 'depart',
+      position: LatLng(startLat, startLon),
+      imageName: 'pin_depart',
+      size: 0.9,
+      anchor: 'bottom',
+    );
+    _symbols['depart'] = departPin;
+  }
+
   // Marqueur du joueur : sa position brute reste indépendante du tracé.
   if (_userLat != null && _userLon != null) {
     final s = await _annotationManager!.addMarker(
@@ -1190,6 +1210,7 @@ Future<void> _placerMarqueurs() async {
                 // Couche native des gares du réseau (pastilles + libellés)
                 if (mounted && _mapController != null) {
                   await _mapController!.setSymbolIconAllowOverlap(true);
+                  await _mapController!.setSymbolIconIgnorePlacement(true);
                   await _mapController!.setSymbolTextAllowOverlap(true);
                   _garesLayer = GaresMapLayer(_mapController!, isNight: _isNight);
                   await _garesLayer!.install();

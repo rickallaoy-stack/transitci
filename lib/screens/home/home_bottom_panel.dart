@@ -307,7 +307,7 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
                             if (widget.hasCustomDeparture &&
                                 widget.departureLabel != null)
                               _buildDepartureIndicator(customDeparture: true)
-                            else if (widget.hasCurrentPosition)
+                            else
                               _buildDepartureIndicator(customDeparture: false),
                             _buildSearchBar(),
                             const SizedBox(height: 10),
@@ -443,7 +443,9 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
   Widget _buildDepartureIndicator({required bool customDeparture}) {
     final label = customDeparture
         ? widget.departureLabel ?? 'Départ personnalisé'
-        : 'Ma position actuelle';
+        : (widget.hasCurrentPosition
+            ? 'Ma position actuelle'
+            : 'Abidjan (départ par défaut)');
 
     return Container(
       margin: const EdgeInsets.only(bottom: 10),

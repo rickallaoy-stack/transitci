@@ -194,33 +194,112 @@ class MapAnnotationManager {
     await addImage(name, bytes);
   }
 
-  Future<void> addPinImage(String name, Color color, {int size = 48}) async {
+  Future<void> addUserLocationImage(
+    String name, {
+    Color color = const Color(0xFF00C896),
+    int size = 64,
+  }) async {
     final bytes = await _cachedSprite(
-      'pin',
+      'user_loc',
       '${name}_${color.toARGB32()}',
       size,
       () async {
         final recorder = ui.PictureRecorder();
         final canvas = Canvas(
           recorder,
-          Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble() * 1.4),
+          Rect.fromLTWH(0, 0, size.toDouble(), size.toDouble()),
+        );
+        final center = Offset(size / 2, size / 2);
+
+        // Halo externe doux
+        canvas.drawCircle(
+          center,
+          size * 0.46,
+          Paint()..color = color.withValues(alpha: 0.22),
+        );
+        // Ombre portée
+        canvas.drawCircle(
+          center.translate(0, size * 0.03),
+          size * 0.30,
+          Paint()..color = Colors.black.withValues(alpha: 0.28),
+        );
+        // Anneau blanc contrastant
+        canvas.drawCircle(
+          center,
+          size * 0.29,
+          Paint()..color = Colors.white,
+        );
+        // Disque central vif
+        canvas.drawCircle(
+          center,
+          size * 0.21,
+          Paint()..color = color,
+        );
+        // Reflet central
+        canvas.drawCircle(
+          center.translate(-size * 0.04, -size * 0.04),
+          size * 0.06,
+          Paint()..color = Colors.white.withValues(alpha: 0.55),
         );
 
-        final paint = Paint()..color = color;
-        final shadowPaint = Paint()..color = Colors.black.withValues(alpha: 0.3);
+        final image = await recorder.endRecording().toImage(size, size);
+        final data = await image.toByteData(format: ui.ImageByteFormat.png);
+        return data!.buffer.asUint8List();
+      },
+    );
+    await addImage(name, bytes);
+  }
 
-        canvas.drawCircle(Offset(size / 2 + 1, size / 2 + 2), size * 0.42, shadowPaint);
-        canvas.drawCircle(Offset(size / 2, size / 2), size * 0.42, paint);
-        final innerPaint = Paint()..color = Colors.white;
-        canvas.drawCircle(Offset(size / 2, size / 2), size * 0.22, innerPaint);
-        final path = Path()
-          ..moveTo(size * 0.38, size * 0.82)
-          ..lineTo(size / 2, size * 1.15)
-          ..lineTo(size * 0.62, size * 0.82)
+  Future<void> addPinImage(String name, Color color, {int size = 64}) async {
+    final bytes = await _cachedSprite(
+      'pin_v2',
+      '${name}_${color.toARGB32()}',
+      size,
+      () async {
+        final w = size.toDouble();
+        final h = (size * 1.32).roundToDouble();
+        final recorder = ui.PictureRecorder();
+        final canvas = Canvas(recorder, Rect.fromLTWH(0, 0, w, h));
+
+        final cx = w / 2;
+        final cy = w * 0.46;
+        final r = w * 0.38;
+        final tipY = h - 3;
+
+        // Ombre au sol sous la pointe
+        canvas.drawOval(
+          Rect.fromCenter(
+            center: Offset(cx, tipY - 1),
+            width: w * 0.42,
+            height: w * 0.14,
+          ),
+          Paint()..color = Colors.black.withValues(alpha: 0.28),
+        );
+
+        // Silhouette goutte (cercle + pointe jusqu'au bas exact du sprite)
+        final pinPath = Path()
+          ..addOval(Rect.fromCircle(center: Offset(cx, cy), radius: r))
+          ..moveTo(cx - r * 0.78, cy + r * 0.56)
+          ..quadraticBezierTo(cx - r * 0.22, tipY - r * 0.35, cx, tipY)
+          ..quadraticBezierTo(cx + r * 0.22, tipY - r * 0.35, cx + r * 0.78, cy + r * 0.56)
           ..close();
-        canvas.drawPath(path, paint);
 
-        final image = await recorder.endRecording().toImage(size, (size * 1.4).toInt());
+        // Bordure blanche épaisse pour lisibilité jour & nuit
+        canvas.drawPath(
+          pinPath,
+          Paint()
+            ..color = Colors.white
+            ..style = PaintingStyle.stroke
+            ..strokeWidth = w * 0.10
+            ..strokeJoin = StrokeJoin.round,
+        );
+        canvas.drawPath(pinPath, Paint()..color = color);
+
+        // Pastille intérieure blanche + point central coloré
+        canvas.drawCircle(Offset(cx, cy), r * 0.50, Paint()..color = Colors.white);
+        canvas.drawCircle(Offset(cx, cy), r * 0.22, Paint()..color = color);
+
+        final image = await recorder.endRecording().toImage(size, h.toInt());
         final data = await image.toByteData(format: ui.ImageByteFormat.png);
         return data!.buffer.asUint8List();
       },

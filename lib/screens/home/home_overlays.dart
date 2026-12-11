@@ -310,9 +310,11 @@ class HomeDepartureSelectionOverlay extends StatelessWidget {
   const HomeDepartureSelectionOverlay({
     super.key,
     required this.isNight,
+    this.onCancel,
   });
 
   final bool isNight;
+  final VoidCallback? onCancel;
 
   @override
   Widget build(BuildContext context) {
@@ -348,7 +350,7 @@ class HomeDepartureSelectionOverlay extends StatelessWidget {
               ),
             ),
             TextButton(
-              onPressed: () {},
+              onPressed: onCancel,
               style: TextButton.styleFrom(
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),

@@ -233,6 +233,7 @@ class _HomeScreenState extends State<HomeScreen>
     try {
       await _annotationManager!.addImage('_icon_user_position', _iconUserPosition!);
       await _annotationManager!.addImage('_icon_user_position_pulse', _iconUserPositionPulse!);
+      await _annotationManager!.addUserLocationImage('user_position_marker');
       await _annotationManager!.addColoredCircleImage('circle_orange', const Color(0xFFFF6B2B), 32);
       await _annotationManager!.addColoredCircleImage('circle_green',  const Color(0xFF4CAF50), 32);
       await _annotationManager!.addColoredCircleImage('circle_blue',   const Color(0xFF2196F3), 32);
@@ -247,6 +248,10 @@ class _HomeScreenState extends State<HomeScreen>
       // légères que des centaines de Symbol et sans surcharge au refresh.
       final controller = _mapController;
       if (controller != null) {
+        // Garantit que les marqueurs de départ et de position ne soient jamais
+        // masqués par la détection de collision avec les libellés de la carte.
+        await controller.setSymbolIconAllowOverlap(true);
+        await controller.setSymbolIconIgnorePlacement(true);
         _garesLayer = GaresMapLayer(controller, isNight: _isNight);
         await _garesLayer!.install();
       }
@@ -269,6 +274,9 @@ class _HomeScreenState extends State<HomeScreen>
       }
 
       await _updateUserMarker();
+      if (_departurePosition != null) {
+        await _addDepartureMarker(_departurePosition!);
+      }
 
       // Afficher les gares dès que le style est prêt, même si le GPS attend
       // encore la permission ou si le réseau n'a pas répondu : les lignes
@@ -486,14 +494,18 @@ if (_lastPositionUpdate != null &&
   }
 
   Future<void> _updateUserMarker() async {
-    if (!_styleLoaded || _annotationManager == null || _currentPosition == null) return;
+    if (!_styleLoaded || _annotationManager == null) return;
     const userId = 'user_position';
     await _annotationManager?.removeMarker(userId);
-    if (_iconUserPosition != null) {
+    final pos = _currentPosition != null
+        ? LatLng(_currentPosition!.latitude, _currentPosition!.longitude)
+        : (_departurePosition == null ? _origineParDefaut : null);
+    if (pos != null) {
       await _annotationManager?.addMarker(
         id: userId,
-        position: LatLng(_currentPosition!.latitude, _currentPosition!.longitude),
-        imageName: '_icon_user_position_pulse',
+        position: pos,
+        imageName: 'user_position_marker',
+        size: 0.85,
       );
     }
   }
@@ -505,6 +517,7 @@ if (_lastPositionUpdate != null &&
       id: 'departure_custom',
       position: position,
       imageName: 'pin_depart',
+      size: 0.9,
       anchor: 'bottom',
     );
   }
@@ -571,6 +584,7 @@ if (_lastPositionUpdate != null &&
       _departureLabel = label ?? 'Départ personnalisé';
       _selectingDepartureMode = false;
     });
+    _updateUserMarker();
     _addDepartureMarker(position);
     _mapController?.animateCamera(CameraUpdate.newLatLngZoom(position, 15));
   }
@@ -582,7 +596,7 @@ if (_lastPositionUpdate != null &&
       _selectingDepartureMode = false;
     });
     _annotationManager?.removeMarker('departure_custom');
-    if (_currentPosition != null) _updateUserMarker();
+    _updateUserMarker();
   }
 
   void _toggleDepartureSelectionMode() {
@@ -845,7 +859,10 @@ if (_lastPositionUpdate != null &&
           // ── Bannières départ / erreur GPS (placées en haut pour ne jamais
           //    entrer en conflit avec le bottom panel) ──
           if (_selectingDepartureMode)
-            const HomeDepartureSelectionOverlay(isNight: true),
+            HomeDepartureSelectionOverlay(
+              isNight: _isNight,
+              onCancel: _toggleDepartureSelectionMode,
+            ),
           if (!_rechercheActive && _hasCustomDeparture && _departureLabel != null)
             HomeDepartureBanner(
               departureLabel: _departureLabel!,
