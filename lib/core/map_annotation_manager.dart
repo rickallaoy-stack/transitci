@@ -257,6 +257,9 @@ class MapAnnotationManager {
     required String text,
     double size = 12.0,
     String color = '#000000',
+    String? haloColor,
+    double? haloWidth,
+    Offset? offset,
     String? anchor,
   }) async {
     final options = SymbolOptions(
@@ -264,9 +267,13 @@ class MapAnnotationManager {
       textField: text,
       textSize: size,
       textColor: color,
+      textHaloColor: haloColor,
+      textHaloWidth: haloWidth,
+      textOffset: offset,
       textAnchor: anchor ?? 'center',
+      fontNames: const ['Open Sans Regular'],
       iconImage: '',
-      zIndex: 1,
+      zIndex: 2,
     );
     final symbol = await controller.addSymbol(options);
     _symbols[id] = symbol;

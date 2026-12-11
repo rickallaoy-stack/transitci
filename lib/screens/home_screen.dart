@@ -26,6 +26,7 @@ import '../services/guide_service.dart';
 import '../data/lignes_mock.dart';
 import '../models/gare.dart';
 import '../models/ligne.dart';
+import '../models/trajet.dart';
 import '../models/conditions_trafic.dart';
 import '../app_theme.dart';
 import '../core/map_config.dart';
@@ -98,7 +99,7 @@ class _HomeScreenState extends State<HomeScreen>
   Uint8List? _iconUserPositionPulse;
 
   // ── Conditions trafic ───────────────────────────────────────────
-  ConditionsTrafic _conditions = const ConditionsTrafic();
+  final ConditionsTrafic _conditions = const ConditionsTrafic();
 
   // ── Départ personnalisé ─────────────────────────────────────────
   LatLng? _departurePosition;
@@ -165,7 +166,7 @@ class _HomeScreenState extends State<HomeScreen>
     try {
       style = await MapConfig.loadExplorerStyle(
         nightMode ? ExplorerAmbience.night : ExplorerAmbience.day,
-        includeBuildings: _is3DMode,
+        includeBuildings: true,
       );
     } catch (_) {
       style = nightMode ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
@@ -185,7 +186,7 @@ class _HomeScreenState extends State<HomeScreen>
     try {
       style = await MapConfig.loadExplorerStyle(
         value ? ExplorerAmbience.night : ExplorerAmbience.day,
-        includeBuildings: _is3DMode,
+        includeBuildings: true,
       );
     } catch (_) {
       style = value ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
@@ -603,29 +604,54 @@ if (_lastPositionUpdate != null &&
 
   Future<void> _onDestinationSubmitted(
       String nom, double destLat, double destLon) async {
+    _bottomPanelKey.currentState?.closeSearch();
     setState(() => _isSearching = true);
-    await Future.microtask(() {});
 
+    List<Trajet> trajets = const [];
     final originLat = _originPosition.latitude;
     final originLon = _originPosition.longitude;
 
-    final trajets = RoutingService.calculerTrajets(
-      userLat: originLat, userLon: originLon,
-      destLat: destLat, destLon: destLon,
-      lignes: _lignesActives,
-      heure: DateTime.now().hour,
-      conditions: _conditions,
-    );
+    try {
+      await Future.microtask(() {});
 
-    setState(() => _isSearching = false);
+      final lignes = _lignesActives.isNotEmpty ? _lignesActives : lignesMock;
 
-    if (trajets.isNotEmpty && _mapController != null) {
-      await _mapController!.animateCamera(CameraUpdate.newLatLngBounds(
-        _calculerBounds(
-            userLat: originLat, userLon: originLon,
-            destLat: destLat, destLon: destLon),
-        left: 80, top: 80, right: 80, bottom: 80,
-      ));
+      trajets = RoutingService.calculerTrajets(
+        userLat: originLat,
+        userLon: originLon,
+        destLat: destLat,
+        destLon: destLon,
+        lignes: lignes,
+        heure: DateTime.now().hour,
+        conditions: _conditions,
+      );
+
+      if (trajets.isNotEmpty && _mapController != null) {
+        try {
+          await _mapController!
+              .animateCamera(
+                CameraUpdate.newLatLngBounds(
+                  _calculerBounds(
+                    userLat: originLat,
+                    userLon: originLon,
+                    destLat: destLat,
+                    destLon: destLon,
+                  ),
+                  left: 80,
+                  top: 80,
+                  right: 80,
+                  bottom: 80,
+                ),
+              )
+              .timeout(const Duration(milliseconds: 800));
+        } catch (e) {
+          debugPrint('⚠️ animateCamera ignoré avant résultats: $e');
+        }
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSearching = false);
+      }
     }
 
     if (!mounted) return;
@@ -715,7 +741,9 @@ if (_lastPositionUpdate != null &&
 
   @override
   Widget build(BuildContext context) {
-    final bottomPad = MediaQuery.of(context).padding.bottom;
+    final padding = MediaQuery.paddingOf(context);
+    final topPad = padding.top;
+    final bottomPad = padding.bottom;
 
     return Scaffold(
       body: Stack(
@@ -736,7 +764,7 @@ if (_lastPositionUpdate != null &&
                 _cameraDebounce?.cancel();
                 ClusterService.mettreAJourCamera(position);
               },
-               onCameraIdle: () {
+              onCameraIdle: () {
                 _cameraDebounce?.cancel();
                 _cameraDebounce = Timer(const Duration(milliseconds: 300), () {
                   ClusterService.onCameraIdle();
@@ -749,26 +777,31 @@ if (_lastPositionUpdate != null &&
             ),
           ),
 
-          // ── Gradient haut ──
+          // ── Gradient haut (ne capte pas les interactions) ──
           Positioned(
-            top: 0, left: 0, right: 0, height: 200,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    _isNight ? AppTheme.darkOverlay : const Color(0xCCFFFFFF),
-                    Colors.transparent,
-                  ],
+            top: 0,
+            left: 0,
+            right: 0,
+            height: 200,
+            child: IgnorePointer(
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      _isNight ? AppTheme.darkOverlay : const Color(0xCCFFFFFF),
+                      Colors.transparent,
+                    ],
+                  ),
                 ),
               ),
             ),
           ),
 
           // ── Header ──
-Positioned(
-            top: MediaQuery.of(context).padding.top + 12,
+          Positioned(
+            top: topPad + 12,
             left: 16,
             right: 16,
             child: ValueListenableBuilder<bool>(
@@ -786,68 +819,103 @@ Positioned(
 
           // ── Contrôles carte ──
           Positioned(
-            top: 200, right: 16,
-            child: HomeMapControls(
-              isNight: _isNight,
-              followUser: _followUser,
-              onToggleFollow: _toggleFollow,
-              hasCustomDeparture: _hasCustomDeparture,
-              selectingDepartureMode: _selectingDepartureMode,
-              onToggleDepartureMode: _toggleDepartureSelectionMode,
-              onResetDeparture: _hasCustomDeparture ? _clearDeparturePosition : null,
-              is3DMode: _is3DMode,
-              onToggle3D: _toggle3D,
+            top: 200,
+            right: 16,
+            child: IgnorePointer(
+              ignoring: _rechercheActive,
+              child: AnimatedOpacity(
+                duration: const Duration(milliseconds: 200),
+                opacity: _rechercheActive ? 0.0 : 1.0,
+                child: HomeMapControls(
+                  isNight: _isNight,
+                  followUser: _followUser,
+                  onToggleFollow: _toggleFollow,
+                  hasCustomDeparture: _hasCustomDeparture,
+                  selectingDepartureMode: _selectingDepartureMode,
+                  onToggleDepartureMode: _toggleDepartureSelectionMode,
+                  onResetDeparture:
+                      _hasCustomDeparture ? _clearDeparturePosition : null,
+                  is3DMode: _is3DMode,
+                  onToggle3D: _toggle3D,
+                ),
+              ),
             ),
           ),
 
-          // ── Overlays état ──
-          if (_isLoading) const HomeLoadingOverlay(),
-          if (_isSearching) const HomeSearchingOverlay(),
+          // ── Bannières départ / erreur GPS (placées en haut pour ne jamais
+          //    entrer en conflit avec le bottom panel) ──
           if (_selectingDepartureMode)
             const HomeDepartureSelectionOverlay(isNight: true),
-          if (_hasCustomDeparture && _departureLabel != null)
+          if (!_rechercheActive && _hasCustomDeparture && _departureLabel != null)
             HomeDepartureBanner(
               departureLabel: _departureLabel!,
               onReset: _clearDeparturePosition,
               isNight: _isNight,
             ),
-
-          // ── Erreur GPS ──
-          if (_errorMessage != null)
+          if (!_rechercheActive && !_hasCustomDeparture && _errorMessage != null)
             Positioned(
-              bottom: 120 + bottomPad, left: 20, right: 20,
+              top: topPad + 74,
+              left: 16,
+              right: 16,
               child: HomeErrorBanner(
                 message: _errorMessage!,
                 onSettings: () => LocationService.openAppSettings(),
+                onDismiss: () => setState(() => _errorMessage = null),
+              ),
+            ),
+
+          // ── Voile de fond en mode recherche : un tap hors panneau ferme
+          //    proprement la recherche au lieu de cliquer la carte dessous. ──
+          if (_rechercheActive)
+            Positioned.fill(
+              child: GestureDetector(
+                key: const ValueKey('home-search-scrim'),
+                behavior: HitTestBehavior.opaque,
+                onTap: () => _bottomPanelKey.currentState?.closeSearch(),
+                child: const ColoredBox(color: Color(0x4D000000)),
               ),
             ),
 
           // ── Bottom panel DraggableScrollableSheet ──
-          HomeBottomPanel(
-            key: _bottomPanelKey,
-            isNight: _isNight,
-            canSearch: _canSearch,
-            hasCurrentPosition: _currentPosition != null,
-            hasCustomDeparture: _hasCustomDeparture,
-            departureLabel: _departureLabel,
-            conditions: _conditions,
-            onConditionsChanged: (c) => setState(() => _conditions = c),
-            onReportProblem: _ouvrirSignalerProbleme,
-            onAddStop: _ouvrirAjouterArret,
-            onDestinationSelected: (nom, lat, lon) {
-              setState(() { _destNom = nom; _destLat = lat; _destLon = lon; });
-              _onDestinationSubmitted(nom, lat, lon);
-            },
-            onGo: _canSearch
-                ? () => _onDestinationSubmitted(_destNom!, _destLat!, _destLon!)
-                : null,
-            onToggleDepartureMode: _toggleDepartureSelectionMode,
-            onResetDeparture: _clearDeparturePosition,
-            onSearchActiveChanged: (active) {
-              if (_rechercheActive != active) {
-                setState(() => _rechercheActive = active);
-              }
-            },
+          // Au repos, le panneau s'arrête juste au-dessus de la barre de
+          // navigation (64 px + zone sûre) pour qu'aucun bouton ne passe
+          // dessous ; en mode recherche, la barre se masque et le panneau
+          // descend jusqu'en bas de l'écran.
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 220),
+            curve: Curves.easeOutCubic,
+            top: 0,
+            left: 0,
+            right: 0,
+            bottom: _rechercheActive ? 0 : 64 + bottomPad,
+            child: HomeBottomPanel(
+              key: _bottomPanelKey,
+              isNight: _isNight,
+              canSearch: _canSearch,
+              hasCurrentPosition: _currentPosition != null,
+              hasCustomDeparture: _hasCustomDeparture,
+              departureLabel: _departureLabel,
+              onReportProblem: _ouvrirSignalerProbleme,
+              onAddStop: _ouvrirAjouterArret,
+              onDestinationSelected: (nom, lat, lon) {
+                setState(() {
+                  _destNom = nom;
+                  _destLat = lat;
+                  _destLon = lon;
+                });
+                _onDestinationSubmitted(nom, lat, lon);
+              },
+              onGo: _canSearch
+                  ? () => _onDestinationSubmitted(_destNom!, _destLat!, _destLon!)
+                  : null,
+              onToggleDepartureMode: _toggleDepartureSelectionMode,
+              onResetDeparture: _clearDeparturePosition,
+              onSearchActiveChanged: (active) {
+                if (_rechercheActive != active) {
+                  setState(() => _rechercheActive = active);
+                }
+              },
+            ),
           ),
 
           // ── Bottom Navigation Bar ──
@@ -868,6 +936,10 @@ Positioned(
               ),
             ),
           ),
+
+          // ── Overlays bloquants au premier plan ──
+          if (_isSearching) const HomeSearchingOverlay(),
+          if (_isLoading) const HomeLoadingOverlay(),
         ],
       ),
     );
@@ -912,32 +984,23 @@ Positioned(
   void _toggle3D() async {
     final enable3D = !_is3DMode;
     final controller = _mapController;
+    HapticFeedback.selectionClick();
+    setState(() => _is3DMode = enable3D);
+
+    // Les bâtiments 3D sont déjà chargés dans le style Explorer : on anime
+    // uniquement la caméra pour éviter le rechargement complet (flash blanc).
     final camera = await controller?.queryCameraPosition();
-    String style;
-    try {
-      style = await MapConfig.loadExplorerStyle(
-        _isNight ? ExplorerAmbience.night : ExplorerAmbience.day,
-        includeBuildings: enable3D,
-      );
-    } catch (_) {
-      style = _isNight ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
-    }
-    if (!mounted) return;
-    setState(() {
-      _is3DMode = enable3D;
-      _mapStyleString = style;
-    });
-    if (controller != null) await controller.setStyle(style);
-    if (camera != null) {
-      await controller?.animateCamera(CameraUpdate.newCameraPosition(
+    if (camera == null || !mounted) return;
+    await controller?.animateCamera(
+      CameraUpdate.newCameraPosition(
         CameraPosition(
           target: camera.target,
-          zoom: camera.zoom < 15 && enable3D ? 15 : camera.zoom,
-          tilt: enable3D ? 52 : 0,
+          zoom: enable3D && camera.zoom < 15.2 ? 15.2 : camera.zoom,
+          tilt: enable3D ? 55 : 0,
           bearing: enable3D ? 20 : 0,
         ),
-      ));
-    }
+      ),
+    );
   }
 
   // ── Tap carte / gare ──────────────────────────────────────────────

@@ -71,6 +71,11 @@ class ClusterService {
   /// Vrai dès qu'une première liste de gares a été poussée vers la carte.
   static bool get estInitialise => _initialise;
 
+  /// Liste en lecture seule des gares déjà dédoublonnées en mémoire (utile
+  /// pour les écrans secondaires comme la navigation sans perturber le
+  /// callback de l'écran d'accueil).
+  static List<ArretClusterItem> get itemsCourants => List.unmodifiable(_items);
+
   static void initialiser({
     required Function(List<ArretClusterItem>) onItemsUpdated,
     required List<Ligne> lignes,

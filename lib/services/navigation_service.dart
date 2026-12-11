@@ -1,8 +1,10 @@
 import 'dart:async';
 import 'dart:math' as math;
-import 'package:flutter/material.dart';
+
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
+
 import '../models/trajet.dart';
 import 'location_service.dart';
 
@@ -14,6 +16,8 @@ class NavigationSnapshot {
   final double remainingMeters;
   final bool hasArrived;
   final double? bearing;
+  final int activeSegmentIndex;
+  final int routePointIndex;
 
   const NavigationSnapshot({
     required this.position,
@@ -23,6 +27,8 @@ class NavigationSnapshot {
     required this.remainingMeters,
     required this.hasArrived,
     this.bearing,
+    this.activeSegmentIndex = 0,
+    this.routePointIndex = 0,
   });
 
   bool get isOnRoute => snappedPosition != null;
@@ -33,33 +39,64 @@ class NavigationService {
   factory NavigationService() => _instance;
   NavigationService._();
 
+  /// Vitesse moyenne de marche (m/min) : ~4,5 km/h.
+  static const double _walkingMetersPerMinute = 75.0;
+
+  /// Vitesse moyenne transport urbain Abidjan (m/min) : ~20 km/h.
+  static const double _transportMetersPerMinute = 333.0;
+
   StreamSubscription<NavigationSnapshot>? _subscription;
+  Timer? _simulationTimer;
+  StreamController<NavigationSnapshot>? _simulationController;
   NavigationSnapshot? _lastSnapshot;
 
   LatLng? _destination;
   List<LatLng> _routePoints = const [];
+  List<Segment> _segments = const [];
   Segment? _activeSegment;
+  int _activeSegmentIndex = 0;
   int _currentRouteIndex = 0;
   bool _isNavigating = false;
+  bool _isSimulating = false;
   bool _autoRecenter = true;
 
   NavigationSnapshot? get lastSnapshot => _lastSnapshot;
   bool get isNavigating => _isNavigating;
+  bool get isSimulating => _isSimulating;
   bool get autoRecenter => _autoRecenter;
+  int get activeSegmentIndex => _activeSegmentIndex;
 
   void configure({
     required LatLng destination,
     required List<LatLng> routePoints,
     Segment? activeSegment,
+    List<Segment> segments = const [],
+    int initialSegmentIndex = 0,
   }) {
     _destination = destination;
     _routePoints = routePoints;
-    _activeSegment = activeSegment;
+    _segments = segments;
+    if (segments.isNotEmpty) {
+      _activeSegmentIndex = initialSegmentIndex.clamp(0, segments.length - 1);
+      _activeSegment = segments[_activeSegmentIndex];
+    } else {
+      _activeSegmentIndex = 0;
+      _activeSegment = activeSegment;
+    }
     _currentRouteIndex = 0;
   }
 
+  /// Met à jour manuellement l'étape active (ex. clic sur « Étape suivante »).
+  void setActiveSegmentIndex(int index) {
+    if (_segments.isEmpty) return;
+    _activeSegmentIndex = index.clamp(0, _segments.length - 1);
+    _activeSegment = _segments[_activeSegmentIndex];
+  }
+
   Stream<NavigationSnapshot> startNavigation() {
+    _stopSimulationInternal();
     _isNavigating = true;
+    _isSimulating = false;
     _currentRouteIndex = 0;
 
     // `getPositionStream` ne peut être écouté qu'une fois : on diffuse le flux
@@ -80,37 +117,157 @@ class NavigationService {
     return stream;
   }
 
+  /// Simule un déplacement fluide le long du tracé OSRM configuré.
+  /// Idéal pour tester ou démontrer le suivi 3D, le cap boussole, l'avancement
+  /// automatique des étapes et l'arrivée sur Web / bureau.
+  Stream<NavigationSnapshot> startSimulation({
+    Duration tick = const Duration(milliseconds: 450),
+    int targetSteps = 45,
+  }) {
+    _stopSimulationInternal();
+    _subscription?.cancel();
+    _subscription = null;
+
+    _isNavigating = true;
+    _isSimulating = true;
+    _currentRouteIndex = 0;
+    if (_segments.isNotEmpty) {
+      _activeSegmentIndex = 0;
+      _activeSegment = _segments.first;
+    }
+
+    final controller = StreamController<NavigationSnapshot>.broadcast();
+    _simulationController = controller;
+
+    final path = _sampleSimulationPath(targetSteps);
+    if (path.isEmpty) {
+      Future.microtask(() {
+        if (!controller.isClosed) controller.close();
+      });
+      return controller.stream;
+    }
+
+    var cursor = 0;
+
+    void emitStep() {
+      if (!_isSimulating || controller.isClosed) {
+        _stopSimulationInternal();
+        return;
+      }
+      final current = path[cursor];
+      final next = cursor + 1 < path.length ? path[cursor + 1] : null;
+      final heading = next != null ? computeBearing(current, next) : null;
+      final snapshot = processPoint(current, heading: heading);
+      controller.add(snapshot);
+
+      cursor++;
+      if (cursor >= path.length || snapshot.hasArrived) {
+        _stopSimulationInternal();
+        if (!controller.isClosed) {
+          controller.close();
+        }
+      }
+    }
+
+    // Premier point immédiat pour démarrer l'animation sans délai mort.
+    Future.microtask(emitStep);
+    _simulationTimer = Timer.periodic(tick, (_) => emitStep());
+
+    return controller.stream;
+  }
+
+  List<LatLng> _sampleSimulationPath(int targetSteps) {
+    if (_routePoints.isEmpty) {
+      return _destination == null ? const [] : [_destination!];
+    }
+    if (_routePoints.length <= targetSteps || targetSteps <= 2) {
+      return List<LatLng>.of(_routePoints);
+    }
+    final sampled = <LatLng>[];
+    final maxIdx = _routePoints.length - 1;
+    for (var i = 0; i < targetSteps; i++) {
+      final idx = ((i * maxIdx) / (targetSteps - 1)).round().clamp(0, maxIdx);
+      final point = _routePoints[idx];
+      if (sampled.isEmpty || sampled.last != point) {
+        sampled.add(point);
+      }
+    }
+    if (sampled.last != _routePoints.last) {
+      sampled.add(_routePoints.last);
+    }
+    return sampled;
+  }
+
   Future<void> stopNavigation() async {
     await _subscription?.cancel();
     _subscription = null;
+    _stopSimulationInternal();
     _isNavigating = false;
     _lastSnapshot = null;
+  }
+
+  void _stopSimulationInternal() {
+    _simulationTimer?.cancel();
+    _simulationTimer = null;
+    _isSimulating = false;
+    final ctrl = _simulationController;
+    _simulationController = null;
+    if (ctrl != null && !ctrl.isClosed) {
+      unawaited(ctrl.close());
+    }
   }
 
   void toggleRecenter() {
     _autoRecenter = !_autoRecenter;
   }
 
+  void setAutoRecenter(bool value) {
+    _autoRecenter = value;
+  }
+
   Future<NavigationSnapshot> _toSnapshot(Position position) async {
     final current = LatLng(position.latitude, position.longitude);
+    final gpsHeading = position.heading >= 0 ? position.heading : null;
+    return processPoint(current, heading: gpsHeading);
+  }
+
+  /// Traite une position géographique et calcule projection, cap, étape active,
+  /// distance et temps restants. Exposé pour les tests unitaires et la simulation.
+  NavigationSnapshot processPoint(LatLng current, {double? heading}) {
     final snapped = _snapToRoute(current);
     final routeIndex = snapped == null
         ? _currentRouteIndex
         : _advanceRouteIndex(snapped).routeIndex;
-    final next = snapped == null
-        ? 'Tu es hors itineraire. Rejoins le trace.'
-        : _nextInstruction(routeIndex);
-    final remaining = _remainingFrom(routeIndex);
+
+    _advanceSegmentIfNeeded(snapped ?? current);
+
+    final remainingMeters = _remainingFrom(routeIndex);
     final arrived = _hasArrived(current);
+    final remainingMinutes = arrived
+        ? 0
+        : _estimateRemainingMinutes(
+            position: snapped ?? current,
+            remainingMeters: remainingMeters,
+          );
+    final resolvedBearing =
+        (heading != null && heading >= 0) ? heading : _routeBearingAt(routeIndex);
+
+    final next = arrived
+        ? 'Tu es arrivé à destination !'
+        : snapped == null
+            ? 'Tu es hors itinéraire. Rejoins le tracé.'
+            : _nextInstruction(routeIndex);
 
     final snapshot = NavigationSnapshot(
       position: current,
       snappedPosition: snapped,
       nextInstruction: next,
-      remainingMinutes: _minutesFromMeters(remaining),
-      remainingMeters: remaining,
+      remainingMinutes: remainingMinutes,
+      remainingMeters: arrived ? 0 : remainingMeters,
       hasArrived: arrived,
-      bearing: position.heading >= 0 ? position.heading : null,
+      bearing: resolvedBearing,
+      activeSegmentIndex: _activeSegmentIndex,
+      routePointIndex: routeIndex,
     );
 
     _lastSnapshot = snapshot;
@@ -119,6 +276,87 @@ class NavigationService {
 
   void _onPosition(NavigationSnapshot snapshot) {
     _lastSnapshot = snapshot;
+  }
+
+  void _advanceSegmentIfNeeded(LatLng current) {
+    if (_segments.isEmpty) return;
+
+    while (_activeSegmentIndex < _segments.length - 1) {
+      final seg = _segments[_activeSegmentIndex];
+      final distToEnd = LocationService.distanceEnMetres(
+        lat1: current.latitude,
+        lon1: current.longitude,
+        lat2: seg.versLatitude,
+        lon2: seg.versLongitude,
+      );
+      if (distToEnd <= 55) {
+        _activeSegmentIndex++;
+        _activeSegment = _segments[_activeSegmentIndex];
+      } else {
+        break;
+      }
+    }
+  }
+
+  int _estimateRemainingMinutes({
+    required LatLng position,
+    required double remainingMeters,
+  }) {
+    if (_segments.isNotEmpty) {
+      final currentSeg = _segments[_activeSegmentIndex];
+      final distCurrentEnd = LocationService.distanceEnMetres(
+        lat1: position.latitude,
+        lon1: position.longitude,
+        lat2: currentSeg.versLatitude,
+        lon2: currentSeg.versLongitude,
+      );
+      final speed = currentSeg.type == TypeSegment.transport
+          ? _transportMetersPerMinute
+          : _walkingMetersPerMinute;
+      var totalMinutes = distCurrentEnd / speed;
+      for (var i = _activeSegmentIndex + 1; i < _segments.length; i++) {
+        totalMinutes += _segments[i].dureeMinutes;
+      }
+      return totalMinutes.round().clamp(1, 240);
+    }
+
+    if (remainingMeters <= 0) return 0;
+    final speed = _activeSegment?.type == TypeSegment.transport
+        ? _transportMetersPerMinute
+        : _walkingMetersPerMinute;
+    return (remainingMeters / speed).round().clamp(1, 240);
+  }
+
+  double? _routeBearingAt(int routeIndex) {
+    if (_routePoints.length < 2) return null;
+    final startIdx = routeIndex.clamp(0, _routePoints.length - 2);
+    final origin = _routePoints[startIdx];
+    for (var i = startIdx + 1; i < _routePoints.length; i++) {
+      final candidate = _routePoints[i];
+      final dist = LocationService.distanceEnMetres(
+        lat1: origin.latitude,
+        lon1: origin.longitude,
+        lat2: candidate.latitude,
+        lon2: candidate.longitude,
+      );
+      if (dist >= 5) {
+        return computeBearing(origin, candidate);
+      }
+    }
+    return computeBearing(origin, _routePoints.last);
+  }
+
+  /// Calcule le cap (azimut) en degrés `[0, 360)` de [from] vers [to].
+  static double computeBearing(LatLng from, LatLng to) {
+    final lat1 = from.latitude * math.pi / 180;
+    final lat2 = to.latitude * math.pi / 180;
+    final dLon = (to.longitude - from.longitude) * math.pi / 180;
+
+    final y = math.sin(dLon) * math.cos(lat2);
+    final x = math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
+    final rad = math.atan2(y, x);
+    return (rad * 180 / math.pi + 360) % 360;
   }
 
   LatLng? _snapToRoute(LatLng current) {
@@ -252,9 +490,19 @@ class NavigationService {
     return d <= 40;
   }
 
-  static int _minutesFromMeters(double meters) {
-    if (meters <= 0) return 0;
-    final walking = (meters / 4000 * 60).round();
-    return walking.clamp(1, 120);
+  @visibleForTesting
+  void resetForTest() {
+    _stopSimulationInternal();
+    _subscription?.cancel();
+    _subscription = null;
+    _destination = null;
+    _routePoints = const [];
+    _segments = const [];
+    _activeSegment = null;
+    _activeSegmentIndex = 0;
+    _currentRouteIndex = 0;
+    _isNavigating = false;
+    _autoRecenter = true;
+    _lastSnapshot = null;
   }
 }

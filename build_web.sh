@@ -1,75 +1,89 @@
 #!/usr/bin/env bash
-# Build de la version web (Netlify / Vercel / CI).
-# Lit les variables d'environnement et les injecte dans le build via
-# --dart-define (équivalent de .env.dev en local), puis injecte la clé
-# Google Maps dans web/index.html (requise par google_maps_flutter_web).
+# Build de production Flutter Web pour Vercel / Netlify / CI.
+#
+# Variables d'environnement attendues sur Vercel (Project Settings -> Environment Variables) :
+#   - SUPABASE_URL
+#   - SUPABASE_PUBLISHABLE_KEY  (ou SUPABASE_ANON_KEY en alias)
+#   - MAPTILER_API_KEY
+#   - JEV_ENABLED               (optionnel, "true" ou "false")
 set -euo pipefail
 
 PROJECT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 cd "$PROJECT_DIR"
 
-# ── Flutter SDK (Netlify/Vercel n'ont pas Flutter préinstallé) ──
+# ── 1. Installer Flutter SDK si absent (Vercel n'a pas Flutter préinstallé) ──
 if ! command -v flutter >/dev/null 2>&1; then
   FLUTTER_DIR="${FLUTTER_DIR:-$HOME/flutter}"
-  if [ ! -d "$FLUTTER_DIR" ]; then
-    OS="$(uname -s)"
-    ARCH="$(uname -m)"
-    echo "⬇️  Installation de Flutter (stable)…"
-    if [ "$OS" = "Linux" ] && { [ "$ARCH" = "x86_64" ] || [ "$ARCH" = "aarch64" ]; }; then
-      # Archive (rapide) plutôt que git clone pour éviter les timeout CI.
-      RELEASE_JSON="$(curl -fsSL https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json)"
-      ARCHIVE="$(printf '%s' "$RELEASE_JSON" \
-        | grep -oE '"channel":"stable"[^}]*"archive":"[^"]+"' \
-        | head -n1 \
-        | sed -E 's/.*"archive":"([^"]+)".*/\1/')"
-      if [ -z "$ARCHIVE" ]; then
-        echo "⚠️  Impossible de résoudre l'archive Flutter, repli sur git clone."
-        git clone https://github.com/flutter/flutter.git -b stable "$FLUTTER_DIR" --depth 1
-      else
-        echo "   → $ARCHIVE"
-        curl -fsSL "https://storage.googleapis.com/flutter_infra_release/releases/stable/linux/${ARCHIVE}" -o /tmp/flutter.tar.xz
-        mkdir -p "$FLUTTER_DIR"
-        tar -xf /tmp/flutter.tar.xz -C "$FLUTTER_DIR" --strip-components=1
-        rm -f /tmp/flutter.tar.xz
-      fi
+  if [ ! -x "$FLUTTER_DIR/bin/flutter" ]; then
+    echo "⬇️  Installation de Flutter (canal stable)..."
+    mkdir -p "$FLUTTER_DIR"
+    ARCHIVE_URL=""
+    if command -v node >/dev/null 2>&1; then
+      ARCHIVE_URL="$(curl -fsSL https://storage.googleapis.com/flutter_infra_release/releases/releases_linux.json \
+        | node -e '
+            const data = JSON.parse(require("fs").readFileSync(0, "utf8"));
+            const base = data.base_url || "https://storage.googleapis.com/flutter_infra_release/releases";
+            const hash = data.current_release && data.current_release.stable;
+            const rel = (data.releases || []).find(r => r.hash === hash)
+              || (data.releases || []).find(r => r.channel === "stable");
+            if (rel && rel.archive) process.stdout.write(base + "/" + rel.archive);
+          ' || true)"
+    fi
+
+    if [ -n "$ARCHIVE_URL" ]; then
+      echo "   → Archive officielle : $ARCHIVE_URL"
+      curl -fsSL "$ARCHIVE_URL" -o /tmp/flutter.tar.xz
+      tar -xf /tmp/flutter.tar.xz -C "$FLUTTER_DIR" --strip-components=1
+      rm -f /tmp/flutter.tar.xz
     else
+      echo "   → Repli sur git clone (stable, --depth 1)"
+      rm -rf "$FLUTTER_DIR"
       git clone https://github.com/flutter/flutter.git -b stable "$FLUTTER_DIR" --depth 1
     fi
   fi
+
+  # Vercel exécute parfois le build sous un autre UID que les fichiers extraits.
+  git config --global --add safe.directory "$FLUTTER_DIR" || true
   export PATH="$FLUTTER_DIR/bin:$PATH"
 fi
 
 flutter --version
+flutter config --enable-web --no-analytics
 flutter pub get
 
-# ── Injection des secrets (mêmes clés que .env.dev) ──
+# ── 2. Préparer les --dart-define (sans jamais afficher les valeurs dans les logs) ──
 DEFINES=()
+DEFINED_NAMES=()
+
 add_define() {
   local name="$1"
-  local value="${!name:-}"
+  local value="${2:-}"
   if [ -n "$value" ]; then
     DEFINES+=("--dart-define=$name=$value")
-    echo "✅ $name injecté au build"
+    DEFINED_NAMES+=("$name")
+    echo "✅ $name configuré"
   fi
 }
 
-add_define SUPABASE_URL
-# Le .env utilise SUPABASE_PUBLISHABLE_KEY, le code lit SUPABASE_ANON_KEY.
-add_define SUPABASE_ANON_KEY
-if [ -z "${SUPABASE_ANON_KEY:-}" ]; then
-  add_define SUPABASE_PUBLISHABLE_KEY
-fi
-add_define GOOGLE_MAPS_API_KEY
-add_define GEMINI_API_KEY
+add_define "SUPABASE_URL" "${SUPABASE_URL:-}"
 
-# ── Clé Google Maps dans index.html (web) ──
-if [ -n "${GOOGLE_MAPS_API_KEY:-}" ]; then
-  echo "🔑 Injection de GOOGLE_MAPS_API_KEY dans web/index.html"
-  sed -i.bak -E "s|(maps/api/js\?key=)[A-Za-z0-9_-]+|\1$GOOGLE_MAPS_API_KEY|" web/index.html
-  rm -f web/index.html.bak
-else
-  echo "⚠️  GOOGLE_MAPS_API_KEY non défini : clé codée en dur conservée."
+PUB_KEY="${SUPABASE_PUBLISHABLE_KEY:-${SUPABASE_ANON_KEY:-}}"
+add_define "SUPABASE_PUBLISHABLE_KEY" "$PUB_KEY"
+
+add_define "MAPTILER_API_KEY" "${MAPTILER_API_KEY:-}"
+
+if [ -n "${JEV_ENABLED:-}" ]; then
+  add_define "JEV_ENABLED" "$JEV_ENABLED"
 fi
 
-echo "🏗️  flutter build web --release ${DEFINES[*]}"
+if [ -z "${MAPTILER_API_KEY:-}" ]; then
+  echo "⚠️  MAPTILER_API_KEY manquant : la carte MapLibre risque de rester vide."
+fi
+if [ -z "${SUPABASE_URL:-}" ] || [ -z "$PUB_KEY" ]; then
+  echo "⚠️  SUPABASE_URL ou SUPABASE_PUBLISHABLE_KEY manquant : l'app démarrera en mode hors ligne (GTFS/mock)."
+fi
+
+# ── 3. Build Web production ──
+echo "🏗️  flutter build web --release (${#DEFINED_NAMES[@]} variables injectées : ${DEFINED_NAMES[*]:-aucune})"
 flutter build web --release "${DEFINES[@]}"
+echo "✅ Build Web terminé dans build/web"

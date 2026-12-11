@@ -1,13 +1,18 @@
 import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:http/http.dart' as http;
+import '../core/gares_map_layer.dart';
 import '../core/map_annotation_manager.dart';
 import '../core/map_config.dart';
 import '../core/theme/explorer_theme.dart';
+import '../data/lignes_mock.dart';
+import '../services/cluster_service.dart';
+import '../services/gtfs_loader.dart';
 import '../services/location_service.dart';
 import '../services/navigation_service.dart';
 import '../services/guide_service.dart';
@@ -44,6 +49,7 @@ class _NavigationScreenState extends State<NavigationScreen>
     with TickerProviderStateMixin, WidgetsBindingObserver {
   MapLibreMapController? _mapController;
   MapAnnotationManager? _annotationManager;
+  GaresMapLayer? _garesLayer;
   bool _styleLoaded = false;
   final Map<String, Symbol> _symbols = {};
   List<LatLng> _routePoints = [];
@@ -84,8 +90,13 @@ class _NavigationScreenState extends State<NavigationScreen>
   final NavigationService _navService = NavigationService();
   StreamSubscription<NavigationSnapshot>? _navSubscription;
   bool _isNavigating = false;
+  bool _isSimulating = false;
+  bool _is3DMode = false;
   bool _autoRecenter = true;
-  String _nextInstruction = 'Tape sur play pour démarrer le guidage';
+  DateTime? _programmaticCameraUntil;
+  LatLng? _lastKnownNavPos;
+  int _lastTraveledRouteIndex = -1;
+  String _nextInstruction = 'Tape sur ▶ pour simuler ou sur la flèche pour le guidage GPS';
   int _remainingMinutes = 0;
   double _remainingMeters = 0;
   bool _hasArrived = false;
@@ -101,6 +112,97 @@ class _NavigationScreenState extends State<NavigationScreen>
     if (resume.contains('Gbaka')) return const Color(0xFF00C896);
     if (resume.contains('SOTRA')) return const Color(0xFF2196F3);
     return const Color(0xFFFF6B2B);
+  }
+
+  TransportType _transportTypeForSegment(Segment s) {
+    if (s.gare != null) return s.gare!.type;
+    final desc = s.description.toLowerCase();
+    if (desc.contains('sotra') || desc.contains('bus')) {
+      return TransportType.sotra;
+    }
+    if (desc.contains('gbaka')) return TransportType.gbaka;
+    if (desc.contains('yango')) return TransportType.yango;
+    if (desc.contains('woro')) return TransportType.woroWoro;
+    final resume = widget.trajet.resume.toLowerCase();
+    if (resume.contains('sotra')) return TransportType.sotra;
+    if (resume.contains('gbaka')) return TransportType.gbaka;
+    return TransportType.woroWoro;
+  }
+
+  String _arenaImageForType(TransportType type) => switch (type) {
+        TransportType.woroWoro => 'arena_orange',
+        TransportType.gbaka => 'arena_green',
+        TransportType.sotra => 'arena_blue',
+        TransportType.yango => 'arena_yellow',
+      };
+
+  String _stationNameForSegment(Segment s, {bool descente = false}) {
+    if (descente) {
+      final nom = s.arretDescente?.trim();
+      if (nom != null && nom.isNotEmpty) return nom;
+      return 'Arrêt de descente';
+    }
+    final montee = s.arretMontee?.trim();
+    if (montee != null && montee.isNotEmpty) return montee;
+    final gareNom = s.gare?.nom.trim();
+    if (gareNom != null && gareNom.isNotEmpty) return gareNom;
+    return 'Gare d\'embarquement';
+  }
+
+  String _stationBadgeText(int index, {required bool isActive, required bool isVisited}) {
+    if (isVisited) return 'PASSÉE';
+    if (isActive) return index == 0 ? 'MONTER ICI' : 'CORRESPONDANCE';
+    return index == 0 ? 'EMBARQUEMENT' : 'CORRESPONDANCE';
+  }
+
+  Future<void> _chargerGaresSurCarte() async {
+    final layer = _garesLayer;
+    if (layer == null || _isDisposed || !mounted) return;
+
+    var items = ClusterService.itemsCourants;
+    if (items.isEmpty) {
+      final lignes = GtfsLoader.instance.lignes.isNotEmpty
+          ? [...GtfsLoader.instance.lignes, ...lignesMock]
+          : lignesMock;
+      items = ClusterService.construireItems(lignes: lignes);
+    }
+    if (items.isEmpty) return;
+
+    final refLat = ((_userLat ?? widget.destLat) + widget.destLat) / 2;
+    final refLon = ((_userLon ?? widget.destLon) + widget.destLon) / 2;
+
+    final tries = List<ArretClusterItem>.of(items)
+      ..sort((a, b) {
+        final da = (a.location.latitude - refLat).abs() +
+            (a.location.longitude - refLon).abs();
+        final db = (b.location.latitude - refLat).abs() +
+            (b.location.longitude - refLon).abs();
+        return da.compareTo(db);
+      });
+
+    await layer.update(tries.take(350).toList(growable: false));
+  }
+
+  Future<void> _onMapTap(math.Point<double> point, LatLng coordinates) async {
+    final layer = _garesLayer;
+    if (layer == null || !mounted) return;
+    final item = await layer.hitTest(point);
+    if (item == null || !mounted) return;
+    HapticFeedback.selectionClick();
+    final infos = [
+      item.nom,
+      if (item.ligneNom.isNotEmpty) item.ligneNom,
+      if (item.prix > 0) '${item.prix} FCFA',
+    ].join(' · ');
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(infos),
+          duration: const Duration(seconds: 3),
+          behavior: SnackBarBehavior.floating,
+        ),
+      );
   }
 
   List<Segment> get _segmentsTransport => widget.trajet.segments
@@ -272,7 +374,10 @@ class _NavigationScreenState extends State<NavigationScreen>
   }
 
 Future<void> _tracerTousLesSegments() async {
-  if (!_styleLoaded || _annotationManager == null || _isDisposed || !mounted) return;
+  if (!_styleLoaded || _annotationManager == null || _isDisposed || !mounted) {
+    return;
+  }
+  await _annotationManager?.clearLines();
   final allPoints = <LatLng>[];
   final segments = widget.trajet.segments;
 
@@ -302,53 +407,50 @@ Future<void> _tracerTousLesSegments() async {
       if (isWalking) {
         segColor = const Color(0xFF00C896); // vert marche
       } else {
-        switch (s.gare?.type) {
-          case TransportType.woroWoro:
-            segColor = const Color(0xFFFF6B2B);
-          case TransportType.gbaka:
-            segColor = const Color(0xFF4CAF50);
-          case TransportType.sotra:
-            segColor = const Color(0xFF2196F3);
-          case TransportType.yango:
-            segColor = const Color(0xFFFFEB3B);
-          default:
-            segColor = _couleurPrincipale;
-        }
+        segColor = switch (_transportTypeForSegment(s)) {
+          TransportType.woroWoro => const Color(0xFFFF6B2B),
+          TransportType.gbaka => const Color(0xFF00C896),
+          TransportType.sotra => const Color(0xFF2196F3),
+          TransportType.yango => const Color(0xFFFFEB3B),
+        };
       }
 
       final colorHex =
           '#${segColor.toARGB32().toRadixString(16).substring(2).toUpperCase()}';
 
-      if (isWalking) {
-        // Marche : ligne fine en tirets simulés (opacity réduite + tirets)
-        await _annotationManager?.addLine(
-          id: 'segment_$i',
-          points: points,
-          color: colorHex,
-          width: 3.0,
-          opacity: 0.85,
-          join: 'round',
-        );
-      } else {
-        // Transport : contour sombre pour lisibilité sur fond clair
-        final shadowHex = _isNight ? '#000000' : '#33333366';
-        await _annotationManager?.addLine(
-          id: 'shadow_$i',
-          points: points,
-          color: shadowHex,
-          width: 7.0,
-          opacity: _isNight ? 0.4 : 0.15,
-          join: 'round',
-        );
-        // Ligne principale colorée
-        await _annotationManager?.addLine(
-          id: 'segment_$i',
-          points: points,
-          color: colorHex,
-          width: 5.0,
-          opacity: 1.0,
-          join: 'round',
-        );
+      try {
+        if (isWalking) {
+          await _annotationManager?.addLine(
+            id: 'segment_$i',
+            points: points,
+            color: colorHex,
+            width: 4.0,
+            opacity: 0.9,
+            join: 'round',
+          );
+        } else {
+          // Contour sombre en hex 6 caractères (MapLibre GL JS rejette parfois
+          // les hex 8 caractères ; l'opacité est portée par `opacity`).
+          final shadowHex = _isNight ? '#000000' : '#333333';
+          await _annotationManager?.addLine(
+            id: 'shadow_$i',
+            points: points,
+            color: shadowHex,
+            width: 8.0,
+            opacity: _isNight ? 0.4 : 0.22,
+            join: 'round',
+          );
+          await _annotationManager?.addLine(
+            id: 'segment_$i',
+            points: points,
+            color: colorHex,
+            width: 5.0,
+            opacity: 1.0,
+            join: 'round',
+          );
+        }
+      } catch (e) {
+        debugPrint('⚠️ Erreur tracé segment_$i: $e');
       }
     }
   }
@@ -360,15 +462,59 @@ Future<void> _tracerTousLesSegments() async {
     destination: LatLng(widget.destLat, widget.destLon),
     routePoints: allPoints,
     activeSegment: activeSegment,
+    segments: widget.trajet.segments,
+    initialSegmentIndex: _segmentActif,
   );
 
-  await Future.delayed(const Duration(milliseconds: 300));
-  _ajusterCamera();
+  await Future.delayed(const Duration(milliseconds: 200));
+  await _ajusterCamera();
 }
+
+  Future<List<LatLng>> _fetchOsrmRoute(
+    String baseUrl,
+    double fromLat,
+    double fromLon,
+    double toLat,
+    double toLon,
+  ) async {
+    final url = Uri.parse(
+      '$baseUrl/'
+      '$fromLon,$fromLat;$toLon,$toLat'
+      '?overview=full&geometries=geojson',
+    );
+
+    final response = await http
+        .get(
+          url,
+          // Sur Web, `User-Agent` est un en-tête interdit qui déclenche un
+          // preflight CORS rejeté par les serveurs OSRM publics.
+          headers: kIsWeb ? null : const {'User-Agent': 'TransitCI/0.1.0'},
+        )
+        .timeout(
+          const Duration(seconds: 6),
+          onTimeout: () => http.Response('', 408),
+        );
+    if (response.statusCode != 200) return const [];
+
+    final data = jsonDecode(response.body);
+    final routes = data['routes'] as List?;
+    if (routes == null || routes.isEmpty) return const [];
+
+    final coords = routes[0]['geometry']['coordinates'] as List?;
+    if (coords == null || coords.isEmpty) return const [];
+
+    return coords
+        .map((c) => LatLng((c[1] as num).toDouble(), (c[0] as num).toDouble()))
+        .toList();
+  }
 
   Future<List<LatLng>> _getRoutePoints(
       double fromLat, double fromLon, double toLat, double toLon,
       {bool walking = true}) async {
+    final fallback = (fromLat == toLat && fromLon == toLon)
+        ? <LatLng>[LatLng(fromLat, fromLon)]
+        : <LatLng>[LatLng(fromLat, fromLon), LatLng(toLat, toLon)];
+
     try {
       if (walking && _lastWalkingRoutingRequest != null) {
         final elapsed = DateTime.now().difference(_lastWalkingRoutingRequest!);
@@ -377,41 +523,46 @@ Future<void> _tracerTousLesSegments() async {
         }
       }
       // Le serveur OSRM public standard ne propose que le profil voiture :
-      // /route/v1/foot y est malgré tout traité comme une route automobile.
       // FOSSGIS expose un serveur dédié au profil piéton.
-      final baseUrl = walking
-          ? 'https://routing.openstreetmap.de/routed-foot/route/v1/driving'
-          : 'https://router.project-osrm.org/route/v1/driving';
-      final url = Uri.parse(
-        '$baseUrl/'
-        '$fromLon,$fromLat;$toLon,$toLat'
-        '?overview=full&geometries=geojson',
-      );
+      const footBase =
+          'https://routing.openstreetmap.de/routed-foot/route/v1/driving';
+      const driveBase = 'https://router.project-osrm.org/route/v1/driving';
 
       if (walking) _lastWalkingRoutingRequest = DateTime.now();
-      final response = await http.get(url, headers: const {
-        'User-Agent': 'TransitCI/0.1.0',
-      }).timeout(
-        const Duration(seconds: 6),
-        onTimeout: () => http.Response('', 408),
+      var points = await _fetchOsrmRoute(
+        walking ? footBase : driveBase,
+        fromLat,
+        fromLon,
+        toLat,
+        toLon,
       );
-      if (response.statusCode != 200) return [];
 
-      final data = jsonDecode(response.body);
-      final routes = data['routes'] as List;
-      if (routes.isEmpty) return [];
+      // Si le serveur piéton ne répond pas, repli sur le serveur OSRM principal.
+      if (points.isEmpty && walking) {
+        points = await _fetchOsrmRoute(
+          driveBase,
+          fromLat,
+          fromLon,
+          toLat,
+          toLon,
+        );
+      }
 
-      final coords = routes[0]['geometry']['coordinates'] as List;
-      return coords
-          .map((c) => LatLng(c[1].toDouble(), c[0].toDouble()))
-          .toList();
+      return points.length >= 2 ? points : fallback;
     } catch (e) {
-      return [];
+      debugPrint('⚠️ Routage OSRM indisponible, tracé direct utilisé: $e');
+      return fallback;
     }
   }
 
 Future<void> _placerMarqueurs() async {
   if (!_styleLoaded || _annotationManager == null || _isDisposed || !mounted) return;
+  await _annotationManager!.clearMarkers();
+  _symbols.clear();
+
+  final labelColor = _isNight ? '#FFFFFF' : '#101820';
+  final haloColor = _isNight ? '#101820' : '#FFFFFF';
+
   // Marqueur du joueur : sa position brute reste indépendante du tracé.
   if (_userLat != null && _userLon != null) {
     final s = await _annotationManager!.addMarker(
@@ -424,23 +575,18 @@ Future<void> _placerMarqueurs() async {
     _symbols['player'] = s;
   }
 
-  // Marqueurs GARES de correspondance
+  // Marqueurs GARES d'embarquement et de correspondance du trajet
   final segmentsTransport = _segmentsTransport;
   final activeStationIndex = _activeStationMarkerIndex;
   for (int i = 0; i < segmentsTransport.length; i++) {
     final s = segmentsTransport[i];
-    if (s.gare == null) continue;
-
-    final imageName = switch (s.gare!.type) {
-      TransportType.woroWoro => 'arena_orange',
-      TransportType.gbaka    => 'arena_green',
-      TransportType.sotra    => 'arena_blue',
-      TransportType.yango    => 'arena_yellow',
-    };
+    final type = _transportTypeForSegment(s);
+    final imageName = _arenaImageForType(type);
+    final nomGare = _stationNameForSegment(s);
 
     final isVisited = i < activeStationIndex;
     final isActive = i == activeStationIndex;
-    final baseSize = isVisited ? 0.7 : (isActive ? 1.0 : 0.82);
+    final baseSize = isVisited ? 0.68 : (isActive ? 0.92 : 0.78);
     final symbol = await _annotationManager!.addMarker(
       id: 'gare_$i',
       position: LatLng(s.deLatitude, s.deLongitude),
@@ -449,16 +595,62 @@ Future<void> _placerMarqueurs() async {
     );
     _symbols['gare_$i'] = symbol;
 
+    final badge = _stationBadgeText(i, isActive: isActive, isVisited: isVisited);
     final label = await _annotationManager!.addTextMarker(
       id: 'gare_label_$i',
       position: LatLng(s.deLatitude, s.deLongitude),
-      text: '${s.gare!.nom}\n${isActive ? 'RELAIS ACTIF' : (isVisited ? 'RELAIS VISITÉ' : 'RELAIS')}',
-      size: isActive ? 12.0 : 10.5,
-      color: _isNight ? '#FFFFFF' : '#17212B',
+      text: '$nomGare\n$badge',
+      size: isActive ? 11.5 : 10.5,
+      color: labelColor,
+      haloColor: haloColor,
+      haloWidth: 2.0,
+      offset: const Offset(0, 1.9),
       anchor: 'top',
     );
     _symbols['gare_label_$i'] = label;
   }
+
+  // Marqueur de l'arrêt de descente du dernier segment transport (si distinct
+  // de la destination finale et de la gare de montée).
+  if (segmentsTransport.isNotEmpty) {
+    final lastTransport = segmentsTransport.last;
+    final distVersDest = LocationService.distanceEnMetres(
+      lat1: lastTransport.versLatitude,
+      lon1: lastTransport.versLongitude,
+      lat2: widget.destLat,
+      lon2: widget.destLon,
+    );
+    final distDepuisMontee = LocationService.distanceEnMetres(
+      lat1: lastTransport.deLatitude,
+      lon1: lastTransport.deLongitude,
+      lat2: lastTransport.versLatitude,
+      lon2: lastTransport.versLongitude,
+    );
+    if (distVersDest > 40 && distDepuisMontee > 40) {
+      final type = _transportTypeForSegment(lastTransport);
+      final descenteSymbol = await _annotationManager!.addMarker(
+        id: 'gare_descente',
+        position: LatLng(lastTransport.versLatitude, lastTransport.versLongitude),
+        imageName: _arenaImageForType(type),
+        size: 0.78,
+      );
+      _symbols['gare_descente'] = descenteSymbol;
+
+      final descenteLabel = await _annotationManager!.addTextMarker(
+        id: 'gare_descente_label',
+        position: LatLng(lastTransport.versLatitude, lastTransport.versLongitude),
+        text: '${_stationNameForSegment(lastTransport, descente: true)}\nDESCENDRE',
+        size: 10.5,
+        color: labelColor,
+        haloColor: haloColor,
+        haloWidth: 2.0,
+        offset: const Offset(0, 1.9),
+        anchor: 'top',
+      );
+      _symbols['gare_descente_label'] = descenteLabel;
+    }
+  }
+
   _startStationPulse();
 
   // Marqueur DESTINATION
@@ -472,40 +664,82 @@ Future<void> _placerMarqueurs() async {
   _symbols['destination'] = dest;
 }
 
+  void _markProgrammaticCameraMove([int durationMs = 950]) {
+    _programmaticCameraUntil =
+        DateTime.now().add(Duration(milliseconds: durationMs));
+  }
+
   Future<void> _ajusterCamera() async {
-    if (_routePoints.isEmpty || _mapController == null) return;
+    if (_mapController == null) return;
+    final points = <LatLng>[
+      ..._routePoints,
+      if (_userLat != null && _userLon != null) LatLng(_userLat!, _userLon!),
+      LatLng(widget.destLat, widget.destLon),
+    ];
+    if (points.isEmpty) return;
 
-    double minLat = _routePoints.first.latitude;
-    double maxLat = _routePoints.first.latitude;
-    double minLon = _routePoints.first.longitude;
-    double maxLon = _routePoints.first.longitude;
+    double minLat = points.first.latitude;
+    double maxLat = points.first.latitude;
+    double minLon = points.first.longitude;
+    double maxLon = points.first.longitude;
 
-    for (final p in _routePoints) {
+    for (final p in points) {
       if (p.latitude < minLat) minLat = p.latitude;
       if (p.latitude > maxLat) maxLat = p.latitude;
       if (p.longitude < minLon) minLon = p.longitude;
       if (p.longitude > maxLon) maxLon = p.longitude;
     }
 
-    await _mapController!.animateCamera(
-      CameraUpdate.newLatLngBounds(
-        LatLngBounds(
-          southwest: LatLng(minLat - 0.003, minLon - 0.003),
-          northeast: LatLng(maxLat + 0.003, maxLon + 0.003),
-        ),
-        left: 100, top: 100, right: 100, bottom: 100,
-      ),
-    );
-    final fitted = await _mapController!.queryCameraPosition();
-    if (fitted != null && mounted && !_isDisposed) {
+    try {
+      // Cadrage complet en 2D pour montrer tout l'itinéraire (départ → gares →
+      // destination) sans couper l'arrivée à l'horizon.
+      _markProgrammaticCameraMove();
+      if (_is3DMode && mounted) {
+        setState(() => _is3DMode = false);
+      }
       await _mapController!.animateCamera(
-        CameraUpdate.newCameraPosition(CameraPosition(
-          target: fitted.target,
-          zoom: fitted.zoom,
-          tilt: 55,
-          bearing: -12,
-        )),
+        CameraUpdate.newLatLngBounds(
+          LatLngBounds(
+            southwest: LatLng(minLat - 0.002, minLon - 0.002),
+            northeast: LatLng(maxLat + 0.002, maxLon + 0.002),
+          ),
+          left: 48,
+          top: 145,
+          right: 48,
+          bottom: 135,
+        ),
       );
+    } catch (e) {
+      debugPrint('⚠️ _ajusterCamera erreur ignorée: $e');
+    }
+  }
+
+  Future<void> _toggle3D() async {
+    final controller = _mapController;
+    if (controller == null) return;
+    HapticFeedback.selectionClick();
+    final enable3D = !_is3DMode;
+    setState(() => _is3DMode = enable3D);
+
+    try {
+      final pos = await controller.queryCameraPosition();
+      final target = _isNavigating && _lastKnownNavPos != null
+          ? _lastKnownNavPos!
+          : (pos?.target ?? LatLng(_userLat ?? widget.destLat, _userLon ?? widget.destLon));
+      final zoom = pos?.zoom ?? 15.0;
+      _markProgrammaticCameraMove();
+      await controller.animateCamera(
+        CameraUpdate.newCameraPosition(
+          CameraPosition(
+            target: target,
+            zoom: enable3D && zoom < 15.6 ? 15.6 : zoom,
+            tilt: enable3D ? 55 : 0,
+            bearing: enable3D ? (_currentHeading ?? -12) : 0,
+          ),
+        ),
+      );
+    } catch (e) {
+      debugPrint('⚠️ _toggle3D erreur ignorée: $e');
     }
   }
 
@@ -513,11 +747,18 @@ Future<void> _placerMarqueurs() async {
     if (_segmentActif < widget.trajet.segments.length - 1) {
       HapticFeedback.mediumImpact();
       setState(() => _segmentActif++);
+      _navService.setActiveSegmentIndex(_segmentActif);
       _refreshStationStates();
       final s = _segmentCourant;
+      _markProgrammaticCameraMove();
       _mapController?.animateCamera(
-        CameraUpdate.newLatLngZoom(
-          LatLng(s.deLatitude, s.deLongitude), 15,
+        CameraUpdate.newCameraPosition(
+          CameraPosition(
+            target: LatLng(s.deLatitude, s.deLongitude),
+            zoom: 15.8,
+            tilt: _is3DMode ? 52 : 0,
+            bearing: _is3DMode ? (_currentHeading ?? -12) : 0,
+          ),
         ),
       );
     }
@@ -530,27 +771,21 @@ Future<void> _placerMarqueurs() async {
     final stations = _segmentsTransport;
     for (var i = 0; i < stations.length; i++) {
       final segment = stations[i];
-      if (segment.gare == null) continue;
       final visited = i < active;
       final selected = i == active;
       final image = visited
           ? 'arena_visited'
-          : switch (segment.gare!.type) {
-              TransportType.woroWoro => 'arena_orange',
-              TransportType.gbaka => 'arena_green',
-              TransportType.sotra => 'arena_blue',
-              TransportType.yango => 'arena_yellow',
-            };
+          : _arenaImageForType(_transportTypeForSegment(segment));
       unawaited(manager.updateMarkerAppearance(
         'gare_$i',
         imageName: image,
-        size: visited ? 0.7 : (selected ? 1.0 : 0.82),
+        size: visited ? 0.68 : (selected ? 0.92 : 0.78),
       ));
       unawaited(manager.updateMarkerAppearance(
         'gare_label_$i',
-        text: '${segment.gare!.nom}\n${selected ? 'RELAIS ACTIF' : (visited ? 'RELAIS VISITÉ' : 'RELAIS')}',
-        textSize: selected ? 12 : 10.5,
-        textColor: _isNight ? '#FFFFFF' : '#173941',
+        text: '${_stationNameForSegment(segment)}\n${_stationBadgeText(i, isActive: selected, isVisited: visited)}',
+        textSize: selected ? 11.5 : 10.5,
+        textColor: _isNight ? '#FFFFFF' : '#101820',
       ));
     }
     _startStationPulse();
@@ -567,7 +802,7 @@ Future<void> _placerMarqueurs() async {
       expanded = !expanded;
       unawaited(manager.updateMarkerAppearance(
         'gare_$active',
-        size: expanded ? 1.1 : 0.96,
+        size: expanded ? 1.02 : 0.88,
       ));
     });
   }
@@ -579,17 +814,21 @@ Future<void> _placerMarqueurs() async {
     try {
       final camera = await controller.queryCameraPosition();
       if (camera == null) return;
-      final visible = camera.zoom >= 13;
+      final visible = camera.zoom >= 12.2;
       if (visible == _stationLabelsVisible) return;
       _stationLabelsVisible = visible;
       final stations = _segmentsTransport;
       for (var i = 0; i < stations.length; i++) {
-        final station = stations[i];
-        if (station.gare == null) continue;
         final active = i == _activeStationMarkerIndex;
         unawaited(manager.updateMarkerAppearance(
           'gare_label_$i',
-          textSize: visible ? (active ? 12 : 10.5) : 0,
+          textSize: visible ? (active ? 11.5 : 10.5) : 0,
+        ));
+      }
+      if (_symbols.containsKey('gare_descente_label')) {
+        unawaited(manager.updateMarkerAppearance(
+          'gare_descente_label',
+          textSize: visible ? 10.5 : 0,
         ));
       }
     } catch (_) {
@@ -607,11 +846,18 @@ Future<void> _placerMarqueurs() async {
       destination: LatLng(widget.destLat, widget.destLon),
       routePoints: _routePoints,
       activeSegment: active,
+      segments: widget.trajet.segments,
+      initialSegmentIndex: _segmentActif,
     );
+    _navService.setAutoRecenter(true);
 
     setState(() {
       _isNavigating = true;
+      _isSimulating = false;
+      _is3DMode = true;
+      _autoRecenter = true;
       _hasArrived = false;
+      _lastTraveledRouteIndex = -1;
     });
 
     _navSubscription = _navService.startNavigation().listen(
@@ -622,46 +868,133 @@ Future<void> _placerMarqueurs() async {
     );
   }
 
+  Future<void> _startSimulation() async {
+    if (_routePoints.isEmpty) return;
+    if (_isNavigating) {
+      await _stopNavigation();
+      return;
+    }
+    HapticFeedback.mediumImpact();
+    await _navSubscription?.cancel();
+    _navSubscription = null;
+
+    _navService.configure(
+      destination: LatLng(widget.destLat, widget.destLon),
+      routePoints: _routePoints,
+      activeSegment: widget.trajet.segments.isNotEmpty
+          ? widget.trajet.segments.first
+          : null,
+      segments: widget.trajet.segments,
+      initialSegmentIndex: 0,
+    );
+    _navService.setAutoRecenter(true);
+
+    setState(() {
+      _segmentActif = 0;
+      _isNavigating = true;
+      _isSimulating = true;
+      _is3DMode = true;
+      _autoRecenter = true;
+      _hasArrived = false;
+      _lastTraveledRouteIndex = -1;
+    });
+    _refreshStationStates();
+
+    _navSubscription = _navService.startSimulation().listen(
+      _onNavigationSnapshot,
+      onError: (e) {
+        debugPrint('Simulation error: $e');
+      },
+    );
+  }
+
   Future<void> _stopNavigation() async {
     await _navSubscription?.cancel();
     _navSubscription = null;
-    _navService.stopNavigation();
+    await _navService.stopNavigation();
+    await _annotationManager?.removeLine('traveled_path');
+    if (!mounted) return;
     setState(() {
       _isNavigating = false;
+      _isSimulating = false;
       _hasArrived = false;
+      _lastTraveledRouteIndex = -1;
       _nextInstruction = 'Guidage arrêté';
       _remainingMinutes = 0;
       _remainingMeters = 0;
     });
   }
 
+  Future<void> _updateTraveledPath(int routePointIndex) async {
+    if (!_styleLoaded || _annotationManager == null || _routePoints.length < 2) {
+      return;
+    }
+    if (routePointIndex < 1 || routePointIndex == _lastTraveledRouteIndex) {
+      return;
+    }
+    _lastTraveledRouteIndex = routePointIndex;
+    final end = (routePointIndex + 1).clamp(2, _routePoints.length);
+    final traveled = _routePoints.sublist(0, end);
+    try {
+      await _annotationManager!.removeLine('traveled_path');
+      await _annotationManager!.addLine(
+        id: 'traveled_path',
+        points: traveled,
+        color: _isNight ? '#5C6B73' : '#9AA5B1',
+        width: 5.5,
+        opacity: 0.82,
+        join: 'round',
+      );
+    } catch (_) {}
+  }
+
   void _onNavigationSnapshot(NavigationSnapshot snapshot) {
     if (!mounted || _isDisposed) return;
+    final segmentChanged = snapshot.activeSegmentIndex != _segmentActif &&
+        snapshot.activeSegmentIndex >= 0 &&
+        snapshot.activeSegmentIndex < widget.trajet.segments.length;
+
+    _lastKnownNavPos = snapshot.snappedPosition ?? snapshot.position;
+
     setState(() {
+      if (segmentChanged) {
+        _segmentActif = snapshot.activeSegmentIndex;
+      }
       _nextInstruction = snapshot.nextInstruction;
       _remainingMinutes = snapshot.remainingMinutes;
       _remainingMeters = snapshot.remainingMeters;
       _hasArrived = snapshot.hasArrived;
     });
+
+    if (segmentChanged) {
+      _refreshStationStates();
+    }
+
     if (snapshot.bearing != null && snapshot.bearing! >= 0) {
       _currentHeading = snapshot.bearing;
       _headingNotifier.value = _currentHeading;
     }
 
+    unawaited(_updateTraveledPath(snapshot.routePointIndex));
+
     if (snapshot.hasArrived) {
       _onArrived();
     }
 
-    _animatePlayerAvatar(snapshot.position, snapshot.bearing);
+    _animatePlayerAvatar(
+      snapshot.snappedPosition ?? snapshot.position,
+      snapshot.bearing,
+    );
 
     if (_autoRecenter && _mapController != null) {
+      _markProgrammaticCameraMove();
       _mapController!.animateCamera(
         CameraUpdate.newCameraPosition(
           CameraPosition(
             target: snapshot.snappedPosition ?? snapshot.position,
-            zoom: 17.5,
-            tilt: 55,
-            bearing: snapshot.bearing ?? 0,
+            zoom: 16.8,
+            tilt: _is3DMode ? 55 : 0,
+            bearing: _is3DMode ? (snapshot.bearing ?? _currentHeading ?? 0) : 0,
           ),
         ),
       );
@@ -772,8 +1105,23 @@ Future<void> _placerMarqueurs() async {
   }
 
   void _toggleRecenter() {
-    setState(() => _autoRecenter = !_autoRecenter);
-    _navService.toggleRecenter();
+    HapticFeedback.selectionClick();
+    final next = !_autoRecenter;
+    setState(() => _autoRecenter = next);
+    _navService.setAutoRecenter(next);
+    if (next && _mapController != null && _lastKnownNavPos != null) {
+      _markProgrammaticCameraMove();
+      _mapController!.animateCamera(
+        CameraUpdate.newCameraPosition(
+          CameraPosition(
+            target: _lastKnownNavPos!,
+            zoom: 16.8,
+            tilt: _is3DMode ? 55 : 0,
+            bearing: _is3DMode ? (_currentHeading ?? 0) : 0,
+          ),
+        ),
+      );
+    }
   }
 
   @override
@@ -807,52 +1155,51 @@ Future<void> _placerMarqueurs() async {
                 _userLon ?? widget.destLon,
               ),
               zoom: 14,
-              tilt: 52,
-              bearing: -12,
+              tilt: 0,
+              bearing: 0,
             ),
             styleString: _mapStyleString ??
                 (_isNight ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid),
             onMapCreated: (controller) {
               _mapController = controller;
               _annotationManager = MapAnnotationManager(controller);
+              if (mounted) setState(() {});
             },
             onStyleLoadedCallback: () async {
-              await _annotationManager?.addColoredCircleImage('circle_orange', const Color(0xFFFF6B2B), 36);
-              await _annotationManager?.addColoredCircleImage('circle_green',  const Color(0xFF4CAF50), 36);
-              await _annotationManager?.addColoredCircleImage('circle_blue',   const Color(0xFF2196F3), 36);
-              await _annotationManager?.addColoredCircleImage('circle_red',    const Color(0xFFF44336), 40);
-              await _annotationManager?.addColoredCircleImage('circle_white',  const Color(0xFFFFFFFF), 44);
-              await _annotationManager?.addColoredCircleImage('circle_depart', const Color(0xFF00C896), 40);
-              await _annotationManager?.addColoredCircleImage('circle_transfer_ring', const Color(0xFF222222), 52);
-              await _annotationManager?.addStationArenaImage('arena_orange', const Color(0xFFFF6B2B));
-              await _annotationManager?.addStationArenaImage('arena_green', const Color(0xFF00C896));
-              await _annotationManager?.addStationArenaImage('arena_blue', const Color(0xFF2196F3));
-              await _annotationManager?.addStationArenaImage('arena_yellow', const Color(0xFFFFCC00));
-              await _annotationManager?.addStationArenaImage(
-                'arena_visited',
-                ExplorerTheme.leafDeep,
-              );
+              try {
+                await _annotationManager?.addColoredCircleImage('circle_orange', const Color(0xFFFF6B2B), 36);
+                await _annotationManager?.addColoredCircleImage('circle_green',  const Color(0xFF4CAF50), 36);
+                await _annotationManager?.addColoredCircleImage('circle_blue',   const Color(0xFF2196F3), 36);
+                await _annotationManager?.addColoredCircleImage('circle_red',    const Color(0xFFF44336), 40);
+                await _annotationManager?.addColoredCircleImage('circle_white',  const Color(0xFFFFFFFF), 44);
+                await _annotationManager?.addColoredCircleImage('circle_depart', const Color(0xFF00C896), 40);
+                await _annotationManager?.addColoredCircleImage('circle_transfer_ring', const Color(0xFF222222), 52);
+                await _annotationManager?.addStationArenaImage('arena_orange', const Color(0xFFFF6B2B));
+                await _annotationManager?.addStationArenaImage('arena_green', const Color(0xFF00C896));
+                await _annotationManager?.addStationArenaImage('arena_blue', const Color(0xFF2196F3));
+                await _annotationManager?.addStationArenaImage('arena_yellow', const Color(0xFFFFCC00));
+                await _annotationManager?.addStationArenaImage(
+                  'arena_visited',
+                  ExplorerTheme.leafDeep,
+                );
 
-              await _annotationManager?.addPinImage('pin_depart', const Color(0xFF00C896));
-              await _annotationManager?.addPinImage('pin_destination', const Color(0xFFFF6B2B));
-              await _annotationManager?.addExplorerAvatarImage('explorer_avatar');
+                await _annotationManager?.addPinImage('pin_depart', const Color(0xFF00C896));
+                await _annotationManager?.addPinImage('pin_destination', const Color(0xFFFF6B2B));
+                await _annotationManager?.addExplorerAvatarImage('explorer_avatar');
 
-              if (mounted && _mapController != null) {
-                final pos = await _mapController!.queryCameraPosition();
-                if (pos != null) {
-                  _mapController!.animateCamera(
-                    CameraUpdate.newCameraPosition(
-                      CameraPosition(
-                        target: pos.target,
-                        zoom: pos.zoom,
-                        tilt: 52,
-                        bearing: -12,
-                      ),
-                    ),
-                  );
+                // Couche native des gares du réseau (pastilles + libellés)
+                if (mounted && _mapController != null) {
+                  await _mapController!.setSymbolIconAllowOverlap(true);
+                  await _mapController!.setSymbolTextAllowOverlap(true);
+                  _garesLayer = GaresMapLayer(_mapController!, isNight: _isNight);
+                  await _garesLayer!.install();
+                  await _chargerGaresSurCarte();
                 }
+              } catch (e) {
+                debugPrint('⚠️ onStyleLoadedCallback erreur: $e');
               }
 
+              if (!mounted || _isDisposed) return;
               _stationLabelsVisible = null;
               setState(() => _styleLoaded = true);
               if (_routePoints.isNotEmpty && mounted && !_isDisposed) {
@@ -861,36 +1208,51 @@ Future<void> _placerMarqueurs() async {
                 await _adaptStationLabelsToZoom();
               }
             },
-            onCameraMove: (position) {},
+            onCameraMove: (position) {
+              if (_isNavigating &&
+                  _autoRecenter &&
+                  (_programmaticCameraUntil == null ||
+                      DateTime.now().isAfter(_programmaticCameraUntil!))) {
+                _navService.setAutoRecenter(false);
+                if (mounted) setState(() => _autoRecenter = false);
+              }
+            },
             onCameraIdle: _adaptStationLabelsToZoom,
+            onMapClick: _onMapTap,
             myLocationEnabled: false,
             compassEnabled: false,
             logoEnabled: false,
             scaleControlEnabled: false,
             // L'attribution (MapTiler/OSM) doit rester visible au-dessus du
             // panneau replié, sans recouvrir les contrôles de la carte.
-            attributionButtonMargins: math.Point(
+            // `maplibre_gl_web` attend des entiers (`int`) pour les marges :
+            // passer un `double` lève un TypeError dans `initPlatform` et
+            // empêche `onMapCreated` / le tracé de l'itinéraire.
+            attributionButtonMargins: math.Point<int>(
               6,
-              MediaQuery.sizeOf(context).height *
-                      NavigationBottomPanel.collapsedSize +
-                  16,
+              (MediaQuery.sizeOf(context).height *
+                          NavigationBottomPanel.collapsedSize +
+                      16)
+                  .round(),
             ),
           ),
 
           Positioned(
             top: 0, left: 0, right: 0,
             height: 120,
-            child: Container(
-              decoration: BoxDecoration(
-                gradient: LinearGradient(
-                  begin: Alignment.topCenter,
-                  end: Alignment.bottomCenter,
-                  colors: [
-                    _isNight
-                        ? AppTheme.darkOverlay
-                        : const Color(0xCCFFFFFF),
-                    Colors.transparent,
-                  ],
+            child: IgnorePointer(
+              child: Container(
+                decoration: BoxDecoration(
+                  gradient: LinearGradient(
+                    begin: Alignment.topCenter,
+                    end: Alignment.bottomCenter,
+                    colors: [
+                      _isNight
+                          ? AppTheme.darkOverlay
+                          : const Color(0xCCFFFFFF),
+                      Colors.transparent,
+                    ],
+                  ),
                 ),
               ),
             ),
@@ -955,78 +1317,52 @@ Future<void> _placerMarqueurs() async {
                     ),
                   ),
                 ),
-                 const SizedBox(width: 10),
-                 GestureDetector(
-                   onTap: () {
-                     HapticFeedback.lightImpact();
-                     _ajusterCamera();
-                   },
-                   child: Container(
-                     width: ExplorerTheme.hitTarget,
-                     height: ExplorerTheme.hitTarget,
-                     alignment: Alignment.center,
-                     padding: const EdgeInsets.all(10),
-                     decoration: BoxDecoration(
-                       color: _bgColor.withValues(alpha: 0.9),
-                       shape: BoxShape.circle,
-                       boxShadow: [
-                         BoxShadow(
-                           color: _isNight
-                               ? AppTheme.darkStroke
-                               : Colors.black.withValues(alpha: 0.2),
-                           blurRadius: 8,
-                         ),
-                       ],
-                     ),
-                     child: Icon(Icons.zoom_out_map,
-                         color: _couleurPrincipale, size: 20),
-                   ),
-                 ),
-                 if (_mapController != null) ...[
-                   const SizedBox(width: 8),
-                   GestureDetector(
-                     onTap: _isNavigating ? _stopNavigation : _startNavigation,
+                 const SizedBox(width: 8),
+                 Tooltip(
+                   message: 'Voir tout l\'itinéraire',
+                   child: GestureDetector(
+                     key: const ValueKey('nav-fit-route'),
+                     onTap: () {
+                       HapticFeedback.lightImpact();
+                       _ajusterCamera();
+                     },
                      child: Container(
-                       width: ExplorerTheme.hitTarget,
-                       height: ExplorerTheme.hitTarget,
+                       width: 42,
+                       height: 42,
                        alignment: Alignment.center,
-                       padding: const EdgeInsets.all(10),
                        decoration: BoxDecoration(
-                         color: _isNavigating
-                             ? Colors.red.shade600
-                             : AppTheme.primary,
+                         color: _bgColor.withValues(alpha: 0.92),
                          shape: BoxShape.circle,
                          boxShadow: [
                            BoxShadow(
-                             color: (_isNavigating ? Colors.red : AppTheme.primary)
-                                 .withValues(alpha: 0.4),
-                             blurRadius: 12,
-                             offset: const Offset(0, 3),
+                             color: _isNight
+                                 ? AppTheme.darkStroke
+                                 : Colors.black.withValues(alpha: 0.2),
+                             blurRadius: 8,
                            ),
                          ],
                        ),
-                       child: Icon(
-                         _isNavigating ? Icons.stop_rounded : Icons.navigation_rounded,
-                         color: Colors.white,
-                         size: 20,
-                       ),
+                       child: Icon(Icons.zoom_out_map,
+                           color: _couleurPrincipale, size: 19),
                      ),
                    ),
-                   if (_isNavigating)
-                     GestureDetector(
-                       onTap: _toggleRecenter,
+                 ),
+                 if (_mapController != null) ...[
+                   const SizedBox(width: 6),
+                   Tooltip(
+                     message: _is3DMode ? 'Passer en vue 2D' : 'Passer en vue 3D',
+                     child: GestureDetector(
+                       key: const ValueKey('nav-toggle-3d'),
+                       onTap: _toggle3D,
                        child: Container(
-                         width: ExplorerTheme.hitTarget,
-                         height: ExplorerTheme.hitTarget,
+                         width: 42,
+                         height: 42,
                          alignment: Alignment.center,
-                         padding: const EdgeInsets.all(10),
                          decoration: BoxDecoration(
-                           color: _bgColor.withValues(alpha: 0.9),
+                           color: _is3DMode
+                               ? AppTheme.primary
+                               : _bgColor.withValues(alpha: 0.92),
                            shape: BoxShape.circle,
-                           border: Border.all(
-                             color: _autoRecenter ? AppTheme.primary : Colors.transparent,
-                             width: 1.5,
-                           ),
                            boxShadow: [
                              BoxShadow(
                                color: _isNight
@@ -1037,12 +1373,91 @@ Future<void> _placerMarqueurs() async {
                            ],
                          ),
                          child: Icon(
-                           _autoRecenter ? Icons.gps_fixed : Icons.gps_off,
-                           color: _autoRecenter ? AppTheme.primary : _textColor,
-                           size: 20,
+                           Icons.view_in_ar_rounded,
+                           color: _is3DMode ? Colors.white : _textColor,
+                           size: 19,
                          ),
                        ),
                      ),
+                   ),
+                   const SizedBox(width: 6),
+                   Tooltip(
+                     message: _isSimulating
+                         ? 'Arrêter la simulation'
+                         : 'Simuler le déplacement',
+                     child: GestureDetector(
+                       key: const ValueKey('nav-simulate'),
+                       onTap: _isSimulating ? _stopNavigation : _startSimulation,
+                       child: Container(
+                         width: 42,
+                         height: 42,
+                         alignment: Alignment.center,
+                         decoration: BoxDecoration(
+                           color: _isSimulating
+                               ? Colors.red.shade600
+                               : ExplorerTheme.lagoonDeep,
+                           shape: BoxShape.circle,
+                           boxShadow: [
+                             BoxShadow(
+                               color: (_isSimulating
+                                       ? Colors.red
+                                       : ExplorerTheme.lagoonDeep)
+                                   .withValues(alpha: 0.35),
+                               blurRadius: 10,
+                               offset: const Offset(0, 3),
+                             ),
+                           ],
+                         ),
+                         child: Icon(
+                           _isSimulating
+                               ? Icons.stop_rounded
+                               : Icons.play_arrow_rounded,
+                           color: Colors.white,
+                           size: 22,
+                         ),
+                       ),
+                     ),
+                   ),
+                   const SizedBox(width: 6),
+                   Tooltip(
+                     message: (_isNavigating && !_isSimulating)
+                         ? 'Arrêter le guidage GPS'
+                         : 'Démarrer le guidage GPS',
+                     child: GestureDetector(
+                       key: const ValueKey('nav-start-gps'),
+                       onTap: (_isNavigating && !_isSimulating)
+                           ? _stopNavigation
+                           : _startNavigation,
+                       child: Container(
+                         width: 42,
+                         height: 42,
+                         alignment: Alignment.center,
+                         decoration: BoxDecoration(
+                           color: (_isNavigating && !_isSimulating)
+                               ? Colors.red.shade600
+                               : AppTheme.primary,
+                           shape: BoxShape.circle,
+                           boxShadow: [
+                             BoxShadow(
+                               color: ((_isNavigating && !_isSimulating)
+                                       ? Colors.red
+                                       : AppTheme.primary)
+                                   .withValues(alpha: 0.4),
+                               blurRadius: 12,
+                               offset: const Offset(0, 3),
+                             ),
+                           ],
+                         ),
+                         child: Icon(
+                           (_isNavigating && !_isSimulating)
+                               ? Icons.stop_rounded
+                               : Icons.navigation_rounded,
+                           color: Colors.white,
+                           size: 19,
+                         ),
+                       ),
+                     ),
+                   ),
                  ],
               ],
             ),
@@ -1145,6 +1560,55 @@ Future<void> _placerMarqueurs() async {
                               color: Colors.white, fontSize: 12)),
                     ),
                   ],
+                ),
+              ),
+            ),
+
+          if (_isNavigating && !_autoRecenter)
+            Positioned(
+              right: 16,
+              bottom: MediaQuery.sizeOf(context).height *
+                      NavigationBottomPanel.collapsedSize +
+                  20,
+              child: GestureDetector(
+                key: const ValueKey('nav-recenter-pill'),
+                onTap: _toggleRecenter,
+                child: Container(
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 10,
+                  ),
+                  decoration: BoxDecoration(
+                    color: _bgColor.withValues(alpha: 0.96),
+                    borderRadius: BorderRadius.circular(24),
+                    border: Border.all(color: AppTheme.primary, width: 1.5),
+                    boxShadow: [
+                      BoxShadow(
+                        color: Colors.black.withValues(alpha: 0.18),
+                        blurRadius: 12,
+                        offset: const Offset(0, 4),
+                      ),
+                    ],
+                  ),
+                  child: const Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.my_location_rounded,
+                        color: AppTheme.primary,
+                        size: 16,
+                      ),
+                      SizedBox(width: 6),
+                      Text(
+                        'Recentrer',
+                        style: TextStyle(
+                          color: AppTheme.primary,
+                          fontSize: 12,
+                          fontWeight: FontWeight.w700,
+                        ),
+                      ),
+                    ],
+                  ),
                 ),
               ),
             ),

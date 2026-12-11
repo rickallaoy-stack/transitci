@@ -144,15 +144,17 @@ class HomeErrorBanner extends StatelessWidget {
     super.key,
     required this.message,
     this.onSettings,
+    this.onDismiss,
   });
 
   final String message;
   final VoidCallback? onSettings;
+  final VoidCallback? onDismiss;
 
   @override
   Widget build(BuildContext context) {
     return Container(
-      padding: const EdgeInsets.all(14),
+      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
       decoration: BoxDecoration(
         color: Colors.red.shade900.withAlpha(230),
         borderRadius: BorderRadius.circular(12),
@@ -160,7 +162,7 @@ class HomeErrorBanner extends StatelessWidget {
       ),
       child: Row(
         children: [
-          const Icon(Icons.warning_amber, color: Colors.orange),
+          const Icon(Icons.warning_amber, color: Colors.orange, size: 18),
           const SizedBox(width: 10),
           Expanded(
             child: Text(
@@ -169,16 +171,26 @@ class HomeErrorBanner extends StatelessWidget {
             ),
           ),
           if (onSettings != null) ...[
-            const SizedBox(width: 8),
+            const SizedBox(width: 4),
             TextButton(
               onPressed: onSettings,
               style: TextButton.styleFrom(
                 foregroundColor: Colors.white,
                 padding: const EdgeInsets.symmetric(horizontal: 8),
+                minimumSize: const Size(0, 32),
+                tapTargetSize: MaterialTapTargetSize.shrinkWrap,
               ),
               child: const Text('Paramètres'),
             ),
           ],
+          if (onDismiss != null)
+            IconButton(
+              tooltip: 'Fermer',
+              onPressed: onDismiss,
+              padding: EdgeInsets.zero,
+              constraints: const BoxConstraints(minWidth: 28, minHeight: 28),
+              icon: const Icon(Icons.close, color: Colors.white70, size: 16),
+            ),
         ],
       ),
     );

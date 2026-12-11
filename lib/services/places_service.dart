@@ -29,7 +29,9 @@ class PlacesService {
     try {
       final response = await http.get(
         url,
-        headers: {'User-Agent': _userAgent}, // requis par la politique Nominatim
+        // Sur Web, les navigateurs bloquent l'en-tête interdit `User-Agent`
+        // dans les requêtes XHR/fetch (erreur ou échec preflight CORS).
+        headers: kIsWeb ? null : const {'User-Agent': _userAgent},
       ).timeout(
         const Duration(seconds: 5),
         onTimeout: () => http.Response('', 408),

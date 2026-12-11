@@ -1,8 +1,11 @@
-import 'package:flutter/material.dart';
+import 'dart:math' as math;
+import 'dart:ui' show PointerDeviceKind;
 
-import '../../widgets/search_destination_widget.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+
 import '../../app_theme.dart';
-import '../../models/conditions_trafic.dart';
+import '../../widgets/search_destination_widget.dart';
 
 class HomeBottomPanel extends StatefulWidget {
   const HomeBottomPanel({
@@ -18,10 +21,40 @@ class HomeBottomPanel extends StatefulWidget {
     this.onToggleDepartureMode,
     this.onResetDeparture,
     this.departureLabel,
-    this.conditions = const ConditionsTrafic(),
-    required this.onConditionsChanged,
     this.onSearchActiveChanged,
+    this.controller,
   });
+
+  /// Largeur maximale du panneau sur écran large (Web / tablette), afin de
+  /// laisser la carte et les boutons latéraux dégagés.
+  static const double maxDesktopWidth = 540;
+
+  /// Seuil à partir duquel le panneau adopte un gabarit centré.
+  static const double wideBreakpoint = 640;
+
+  /// Hauteur minimale du panneau (laisse le champ de recherche visible
+  /// au-dessus de la barre de navigation).
+  static double minSizeFor(double screenHeight, double bottomPad) {
+    if (screenHeight <= 0) return 0.24;
+    return ((148 + bottomPad) / screenHeight).clamp(0.18, 0.36);
+  }
+
+  /// Hauteur par défaut au repos (en-tête + départ + champ de recherche).
+  static double initialSizeFor(double screenHeight, double bottomPad) {
+    if (screenHeight <= 0) return 0.42;
+    final minSize = minSizeFor(screenHeight, bottomPad);
+    final maxSize = maxSizeFor(screenHeight, 0);
+    final target = ((256 + bottomPad) / screenHeight).clamp(0.36, 0.50);
+    return target.clamp(minSize + 0.05, math.max(minSize + 0.05, maxSize - 0.1));
+  }
+
+  /// Hauteur maximale : préserve toujours l'en-tête (`HomeHeader`) en haut.
+  static double maxSizeFor(double screenHeight, double topPad) {
+    if (screenHeight <= 0) return 0.78;
+    final clearance = topPad + 96;
+    final ratio = (screenHeight - clearance) / screenHeight;
+    return ratio.clamp(0.58, 0.82);
+  }
 
   final bool isNight;
   final bool canSearch;
@@ -34,13 +67,13 @@ class HomeBottomPanel extends StatefulWidget {
   final VoidCallback? onToggleDepartureMode;
   final VoidCallback? onResetDeparture;
   final String? departureLabel;
-  final ConditionsTrafic conditions;
-  final ValueChanged<ConditionsTrafic> onConditionsChanged;
 
   /// Prévient l'écran d'accueil que la recherche est active, afin qu'il
-  /// masque la barre de navigation : sinon la liste de résultats passe
-  /// derrière elle et les taps atterrissent sur le bouton scanner.
+  /// masque la barre de navigation et affiche le voile de fond.
   final ValueChanged<bool>? onSearchActiveChanged;
+
+  /// Contrôleur optionnel, injectable dans les tests.
+  final DraggableScrollableController? controller;
 
   @override
   State<HomeBottomPanel> createState() => HomeBottomPanelState();
@@ -48,40 +81,109 @@ class HomeBottomPanel extends StatefulWidget {
 
 class HomeBottomPanelState extends State<HomeBottomPanel> {
   bool _isSearching = false;
-  final DraggableScrollableController _controller = DraggableScrollableController();
+  DraggableScrollableController? _internalController;
   final FocusNode _searchFocusNode = FocusNode();
+
+  DraggableScrollableController get _controller =>
+      widget.controller ?? _internalController!;
 
   Color get _textPrimary =>
       widget.isNight ? Colors.white : const Color(0xFF0A0A0A);
-  Color get _textSecondary =>
-      widget.isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF3A3A3A);
   Color get _textTertiary =>
       widget.isNight ? Colors.white.withValues(alpha: 0.6) : Colors.grey.shade600;
-  Color get _iconColor =>
-      widget.isNight ? Colors.white.withValues(alpha: 0.75) : const Color(0xFF555555);
-
-  void _onSearchActive(bool active) {
-    setState(() => _isSearching = active);
-    widget.onSearchActiveChanged?.call(active);
-    if (active) {
-      _controller.animateTo(
-        0.72,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-      );
-    } else {
-      _controller.animateTo(
-        0.32,
-        duration: const Duration(milliseconds: 320),
-        curve: Curves.easeOutCubic,
-      );
-    }
-  }
+  Color get _iconColor => widget.isNight
+      ? Colors.white.withValues(alpha: 0.75)
+      : const Color(0xFF555555);
 
   @override
-  void dispose() {
-    _searchFocusNode.dispose();
-    super.dispose();
+  void initState() {
+    super.initState();
+    if (widget.controller == null) {
+      _internalController = DraggableScrollableController();
+    }
+    _controller.addListener(_onSheetSizeChanged);
+  }
+
+  void _onSheetSizeChanged() {
+    if (mounted) setState(() {});
+  }
+
+  double _lastAvailableHeight = 0;
+
+  double _currentMinSize(BuildContext context) {
+    final height = _lastAvailableHeight > 0
+        ? _lastAvailableHeight
+        : MediaQuery.sizeOf(context).height;
+    final pad = MediaQuery.paddingOf(context);
+    return HomeBottomPanel.minSizeFor(height, pad.bottom);
+  }
+
+  double _currentInitialSize(BuildContext context) {
+    final height = _lastAvailableHeight > 0
+        ? _lastAvailableHeight
+        : MediaQuery.sizeOf(context).height;
+    final pad = MediaQuery.paddingOf(context);
+    return HomeBottomPanel.initialSizeFor(height, pad.bottom);
+  }
+
+  double _currentMaxSize(BuildContext context) {
+    final height = _lastAvailableHeight > 0
+        ? _lastAvailableHeight
+        : MediaQuery.sizeOf(context).height;
+    final pad = MediaQuery.paddingOf(context);
+    return HomeBottomPanel.maxSizeFor(height, pad.top);
+  }
+
+  bool _isExpandedFor(double initialSize, double maxSize) {
+    if (!_controller.isAttached) return false;
+    return _controller.size > (initialSize + maxSize) / 2;
+  }
+
+  void _animateSheetTo(double target) {
+    if (!_controller.isAttached) return;
+    _controller.animateTo(
+      target,
+      duration: const Duration(milliseconds: 280),
+      curve: Curves.easeOutCubic,
+    );
+  }
+
+  void _onSearchActive(bool active) {
+    if (_isSearching != active) {
+      setState(() => _isSearching = active);
+      widget.onSearchActiveChanged?.call(active);
+    }
+
+    if (!mounted) return;
+    final target = active
+        ? _currentMaxSize(context)
+        : _currentInitialSize(context);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _animateSheetTo(target);
+    });
+  }
+
+  void _toggleExpanded() {
+    if (_isSearching) {
+      closeSearch();
+      return;
+    }
+    if (!_controller.isAttached) return;
+    HapticFeedback.selectionClick();
+    final minSize = _currentMinSize(context);
+    final initialSize = _currentInitialSize(context);
+    final maxSize = _currentMaxSize(context);
+    final current = _controller.size;
+
+    final double cible;
+    if (current < (minSize + initialSize) / 2) {
+      cible = initialSize;
+    } else if (current < (initialSize + maxSize) / 2) {
+      cible = maxSize;
+    } else {
+      cible = initialSize;
+    }
+    _animateSheetTo(cible);
   }
 
   void activateSearch() {
@@ -89,108 +191,249 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
     _searchFocusNode.requestFocus();
   }
 
+  void closeSearch() {
+    if (_searchFocusNode.hasFocus) {
+      _searchFocusNode.unfocus();
+    }
+    if (_isSearching) {
+      _onSearchActive(false);
+    }
+  }
+
+  @override
+  void dispose() {
+    _controller.removeListener(_onSheetSizeChanged);
+    _internalController?.dispose();
+    _searchFocusNode.dispose();
+    super.dispose();
+  }
+
   @override
   Widget build(BuildContext context) {
-    final bottomPad = MediaQuery.of(context).padding.bottom;
+    final padding = MediaQuery.paddingOf(context);
 
-    return PopScope(
-      canPop: !_isSearching,
-      onPopInvokedWithResult: (didPop, result) {
-        if (!didPop && _isSearching) {
-          _onSearchActive(false);
-          _searchFocusNode.unfocus();
-        }
-      },
-      child: DraggableScrollableSheet(
-        controller: _controller,
-        initialChildSize: 0.32,
-        minChildSize: 0.12,
-        maxChildSize: 0.72,
-        snap: true,
-        snapSizes: const [0.12, 0.32, 0.72],
-        builder: (context, scrollController) {
-          return Container(
-            decoration: BoxDecoration(
-              color: widget.isNight ? const Color(0xFF111111) : Colors.white,
-              borderRadius: const BorderRadius.vertical(top: Radius.circular(28)),
-              boxShadow: const [
-                BoxShadow(
-                  color: Colors.black26,
-                  blurRadius: 30,
-                  offset: Offset(0, -8),
-                ),
-              ],
-            ),
-            clipBehavior: Clip.antiAlias,
-            child: SingleChildScrollView(
-              controller: scrollController,
-              child: Padding(
-                padding: EdgeInsets.fromLTRB(20, 0, 20, bottomPad + 80),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.symmetric(vertical: 12),
-                      child: Center(
-                        child: Container(
-                          width: 36,
-                          height: 4,
-                          decoration: BoxDecoration(
-                            color: widget.isNight ? Colors.white24 : Colors.black12,
-                            borderRadius: BorderRadius.circular(2),
+    return LayoutBuilder(
+      builder: (context, constraints) {
+        final availableHeight = constraints.maxHeight.isFinite &&
+                constraints.maxHeight > 0
+            ? constraints.maxHeight
+            : MediaQuery.sizeOf(context).height;
+        final availableWidth = constraints.maxWidth.isFinite &&
+                constraints.maxWidth > 0
+            ? constraints.maxWidth
+            : MediaQuery.sizeOf(context).width;
+        _lastAvailableHeight = availableHeight;
+
+        final isWide = availableWidth > HomeBottomPanel.wideBreakpoint;
+        final minSize = HomeBottomPanel.minSizeFor(
+          availableHeight,
+          padding.bottom,
+        );
+        final maxSize = HomeBottomPanel.maxSizeFor(
+          availableHeight,
+          padding.top,
+        );
+        final initialSize = HomeBottomPanel.initialSizeFor(
+          availableHeight,
+          padding.bottom,
+        ).clamp(minSize, maxSize);
+
+        final snapSizes = <double>{
+          minSize,
+          initialSize,
+          maxSize,
+        }.toList()
+          ..sort();
+
+        final expanded = _isExpandedFor(initialSize, maxSize);
+
+        return PopScope(
+          canPop: !_isSearching,
+          onPopInvokedWithResult: (didPop, result) {
+            if (!didPop && _isSearching) {
+              closeSearch();
+            }
+          },
+          child: Align(
+            alignment: Alignment.bottomCenter,
+            child: ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: isWide
+                    ? HomeBottomPanel.maxDesktopWidth
+                    : double.infinity,
+              ),
+              child: DraggableScrollableSheet(
+                controller: _controller,
+                initialChildSize: initialSize,
+                minChildSize: minSize,
+                maxChildSize: maxSize,
+                snap: true,
+                snapSizes: snapSizes,
+                builder: (context, scrollController) {
+                  return DecoratedBox(
+                    decoration: BoxDecoration(
+                      color: widget.isNight
+                          ? const Color(0xFF111111)
+                          : Colors.white,
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(28),
+                      ),
+                      boxShadow: const [
+                        BoxShadow(
+                          color: Colors.black26,
+                          blurRadius: 30,
+                          offset: Offset(0, -8),
+                        ),
+                      ],
+                    ),
+                    child: ClipRRect(
+                      borderRadius: const BorderRadius.vertical(
+                        top: Radius.circular(28),
+                      ),
+                      child: ScrollConfiguration(
+                        behavior: const _PanelScrollBehavior(),
+                        child: ListView(
+                          controller: scrollController,
+                          padding: EdgeInsets.fromLTRB(
+                            20,
+                            0,
+                            20,
+                            _isSearching ? padding.bottom + 24 : 20,
                           ),
+                          children: [
+                            _buildHandle(expanded: expanded),
+                            _buildTopHeader(expanded: expanded),
+                            const SizedBox(height: 10),
+                            if (widget.hasCustomDeparture &&
+                                widget.departureLabel != null)
+                              _buildDepartureIndicator(customDeparture: true)
+                            else if (widget.hasCurrentPosition)
+                              _buildDepartureIndicator(customDeparture: false),
+                            _buildSearchBar(),
+                            const SizedBox(height: 10),
+                            AnimatedSwitcher(
+                              duration: const Duration(milliseconds: 220),
+                              child: _isSearching
+                                  ? const SizedBox.shrink()
+                                  : Column(
+                                      key: const ValueKey('extra'),
+                                      children: [
+                                        _buildGoButton(),
+                                        const SizedBox(height: 10),
+                                        _buildMenuSecondaire(),
+                                      ],
+                                    ),
+                            ),
+                          ],
                         ),
                       ),
                     ),
-                    _buildMessageAccueil(),
-                    const SizedBox(height: 10),
-                    if (widget.hasCustomDeparture && widget.departureLabel != null)
-                      _buildDepartureIndicator(customDeparture: true)
-                    else if (widget.hasCurrentPosition)
-                      _buildDepartureIndicator(customDeparture: false),
-                    _buildSearchBar(),
-                    const SizedBox(height: 10),
-                    AnimatedSwitcher(
-                      duration: const Duration(milliseconds: 220),
-                      child: _isSearching
-                          ? const SizedBox.shrink()
-                          : Column(
-                              key: const ValueKey('extra'),
-                              children: [
-                                _buildSimulationPanel(),
-                                const SizedBox(height: 10),
-                                _buildGoButton(),
-                                const SizedBox(height: 10),
-                                _buildMenuSecondaire(),
-                              ],
-                            ),
-                    ),
-                  ],
-                ),
+                  );
+                },
               ),
             ),
-          );
-        },
+          ),
+        );
+      },
+    );
+  }
+
+  Widget _buildHandle({required bool expanded}) {
+    return GestureDetector(
+      key: const ValueKey('home-panel-handle'),
+      behavior: HitTestBehavior.opaque,
+      onTap: _toggleExpanded,
+      child: Semantics(
+        button: true,
+        label: _isSearching
+            ? 'Fermer la recherche'
+            : (expanded
+                ? 'Réduire le panneau d\'accueil'
+                : 'Agrandir le panneau d\'accueil'),
+        child: Padding(
+          padding: const EdgeInsets.symmetric(vertical: 12),
+          child: Center(
+            child: Container(
+              width: 36,
+              height: 4,
+              decoration: BoxDecoration(
+                color: widget.isNight ? Colors.white24 : Colors.black12,
+                borderRadius: BorderRadius.circular(2),
+              ),
+            ),
+          ),
+        ),
       ),
     );
   }
 
-  Widget _buildMessageAccueil() {
+  Widget _buildTopHeader({required bool expanded}) {
+    if (_isSearching) {
+      return Row(
+        children: [
+          Expanded(
+            child: Text(
+              'Où veux-tu aller ?',
+              style: TextStyle(
+                color: _textPrimary,
+                fontSize: 16,
+                fontWeight: FontWeight.bold,
+              ),
+            ),
+          ),
+          TextButton.icon(
+            key: const ValueKey('home-search-close'),
+            onPressed: closeSearch,
+            icon: const Icon(Icons.close, size: 16),
+            label: const Text('Fermer'),
+            style: TextButton.styleFrom(
+              foregroundColor: AppTheme.primary,
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              minimumSize: const Size(0, 32),
+              tapTargetSize: MaterialTapTargetSize.shrinkWrap,
+            ),
+          ),
+        ],
+      );
+    }
+
     final h = DateTime.now().hour;
     final salut = h < 12 ? 'Bonjour' : h < 18 ? 'Bonsoir' : 'Bonne nuit';
-    return Text(
-      '$salut 👋  Où veux-tu aller ?',
-      style: TextStyle(
-        color: _textPrimary,
-        fontSize: 16,
-        fontWeight: FontWeight.bold,
-      ),
+    return Row(
+      children: [
+        Expanded(
+          child: Text(
+            '$salut 👋  Où veux-tu aller ?',
+            style: TextStyle(
+              color: _textPrimary,
+              fontSize: 16,
+              fontWeight: FontWeight.bold,
+            ),
+          ),
+        ),
+        IconButton(
+          key: const ValueKey('home-panel-toggle'),
+          tooltip: expanded ? 'Réduire le panneau' : 'Agrandir le panneau',
+          onPressed: _toggleExpanded,
+          visualDensity: VisualDensity.compact,
+          padding: EdgeInsets.zero,
+          constraints: const BoxConstraints(minWidth: 32, minHeight: 32),
+          icon: Icon(
+            expanded
+                ? Icons.keyboard_arrow_down_rounded
+                : Icons.keyboard_arrow_up_rounded,
+            color: _iconColor,
+          ),
+        ),
+      ],
     );
   }
 
   Widget _buildSearchBar() {
     return SearchDestinationWidget(
       isNight: widget.isNight,
+      isSearchActive: _isSearching,
+      useOuterScroll: true,
       onDestinationSelected: widget.onDestinationSelected,
       onSearchActive: _onSearchActive,
       focusNode: _searchFocusNode,
@@ -218,7 +461,9 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
             child: GestureDetector(
               onTap: widget.onToggleDepartureMode,
               child: Text(
-                customDeparture ? 'Départ : $label' : 'Départ : $label • modifier',
+                customDeparture
+                    ? 'Départ : $label'
+                    : 'Départ : $label • modifier',
                 style: const TextStyle(
                   color: AppTheme.primary,
                   fontSize: 12,
@@ -236,151 +481,24 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
           else
             GestureDetector(
               onTap: widget.onToggleDepartureMode,
-              child: const Icon(Icons.edit_location_alt_rounded, size: 16, color: AppTheme.primary),
-            ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildSimulationPanel() {
-    return Container(
-      padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-      decoration: BoxDecoration(
-        color: widget.isNight ? AppTheme.darkSurfaceBright : Colors.grey.shade50,
-        borderRadius: BorderRadius.circular(14),
-        border: Border.all(
-          color: widget.conditions.actif
-              ? AppTheme.primary.withValues(alpha: 0.5)
-              : (widget.isNight ? AppTheme.darkStroke : Colors.grey.shade200),
-        ),
-      ),
-      child: Column(
-        crossAxisAlignment: CrossAxisAlignment.start,
-        children: [
-          Row(
-            children: [
-              Icon(
-                widget.conditions.actif ? Icons.warning_amber_rounded : Icons.tune,
-                size: 14,
-                color: widget.conditions.actif ? AppTheme.primary : _iconColor,
-              ),
-              const SizedBox(width: 6),
-              Text(
-                'Simuler les conditions',
-                style: TextStyle(
-                  fontSize: 12,
-                  fontWeight: FontWeight.w600,
-                  color: widget.conditions.actif ? AppTheme.primary : _textSecondary,
-                ),
-              ),
-              const Spacer(),
-              if (widget.conditions.actif)
-                GestureDetector(
-                  onTap: () =>
-                      widget.onConditionsChanged(const ConditionsTrafic()),
-                  child: Text(
-                    'Réinitialiser',
-                    style: TextStyle(
-                      fontSize: 11,
-                      color: _textTertiary,
-                      decoration: TextDecoration.underline,
-                    ),
-                  ),
-                ),
-            ],
-          ),
-          const SizedBox(height: 8),
-          Row(
-            children: [
-              Expanded(
-                child: _buildToggleCarte(
-                  emoji: '🌧️',
-                  label: 'Pluie',
-                  active: widget.conditions.pluie,
-                  onChanged: (v) =>
-                      widget.onConditionsChanged(widget.conditions.copyWith(pluie: v)),
-                ),
-              ),
-              const SizedBox(width: 10),
-              Expanded(
-                child: _buildToggleCarte(
-                  emoji: '🚦',
-                  label: 'Embouteillages',
-                  active: widget.conditions.embouteillage,
-                  onChanged: (v) => widget.onConditionsChanged(
-                      widget.conditions.copyWith(embouteillage: v)),
-                ),
-              ),
-            ],
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _buildToggleCarte({
-    required String emoji,
-    required String label,
-    required bool active,
-    required ValueChanged<bool> onChanged,
-  }) {
-    return GestureDetector(
-      onTap: () => onChanged(!active),
-      child: AnimatedContainer(
-        duration: const Duration(milliseconds: 200),
-        padding: const EdgeInsets.symmetric(vertical: 10),
-        decoration: BoxDecoration(
-          color: active
-              ? AppTheme.primary.withValues(alpha: 0.12)
-              : (widget.isNight ? AppTheme.darkStroke : Colors.white),
-          borderRadius: BorderRadius.circular(10),
-          border: Border.all(
-            color: active
-                ? AppTheme.primary
-                : (widget.isNight ? Colors.white24 : Colors.grey.shade300),
-          ),
-        ),
-        child: Row(
-          mainAxisAlignment: MainAxisAlignment.center,
-          children: [
-            Text(emoji, style: const TextStyle(fontSize: 16)),
-            const SizedBox(width: 8),
-            Text(
-              label,
-              style: TextStyle(
-                fontSize: 12,
-                fontWeight: FontWeight.w600,
-                color: active
-                    ? AppTheme.primary
-                    : (widget.isNight ? Colors.white70 : Colors.grey.shade700),
-              ),
-            ),
-            const SizedBox(width: 8),
-            AnimatedSwitcher(
-              duration: const Duration(milliseconds: 180),
-              child: Icon(
-                active ? Icons.check_circle : Icons.circle_outlined,
-                key: ValueKey(active),
+              child: const Icon(
+                Icons.edit_location_alt_rounded,
                 size: 16,
-                color: active
-                    ? AppTheme.primary
-                    : (widget.isNight ? Colors.white38 : Colors.grey.shade400),
+                color: AppTheme.primary,
               ),
             ),
-          ],
-        ),
+        ],
       ),
     );
   }
 
   Widget _buildGoButton() {
     return GestureDetector(
-      onTap: widget.canSearch ? widget.onGo : null,
+      onTap: widget.canSearch ? widget.onGo : activateSearch,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 200),
         width: double.infinity,
-        padding: const EdgeInsets.symmetric(vertical: 18),
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 16),
         decoration: BoxDecoration(
           gradient: const LinearGradient(
             colors: [Color(0xFFFF6B2B), Color(0xFFFF8C55)],
@@ -401,16 +519,18 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
           children: [
             const Icon(Icons.bolt, color: Colors.white, size: 20),
             const SizedBox(width: 8),
-            Text(
-              widget.canSearch
-                  ? 'Trouver le meilleur transport'
-                  : (widget.hasCurrentPosition
-                      ? 'Choisis ta destination'
-                      : 'Localisation en cours...'),
-              style: const TextStyle(
-                color: Colors.white,
-                fontWeight: FontWeight.bold,
-                fontSize: 15,
+            Flexible(
+              child: Text(
+                widget.canSearch
+                    ? 'Trouver le meilleur transport'
+                    : 'Choisis ta destination',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontWeight: FontWeight.bold,
+                  fontSize: 15,
+                ),
               ),
             ),
           ],
@@ -438,9 +558,14 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
                 children: [
                   Icon(Icons.report_outlined, size: 14, color: _iconColor),
                   const SizedBox(width: 6),
-                  Text('Signaler',
-                      style:
-                          TextStyle(fontSize: 11, color: _textTertiary)),
+                  Flexible(
+                    child: Text(
+                      'Signaler',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: _textTertiary),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -464,9 +589,14 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
                   Icon(Icons.add_location_outlined,
                       size: 14, color: _iconColor),
                   const SizedBox(width: 6),
-                  Text('Ajouter arrêt',
-                      style:
-                          TextStyle(fontSize: 11, color: _textTertiary)),
+                  Flexible(
+                    child: Text(
+                      'Ajouter arrêt',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 11, color: _textTertiary),
+                    ),
+                  ),
                 ],
               ),
             ),
@@ -475,4 +605,19 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
       ],
     );
   }
+}
+
+/// Active le glissement à la souris en plus du tactile/trackpad pour que le
+/// `DraggableScrollableSheet` et la liste de résultats fonctionnent sur Web.
+class _PanelScrollBehavior extends MaterialScrollBehavior {
+  const _PanelScrollBehavior();
+
+  @override
+  Set<PointerDeviceKind> get dragDevices => const {
+        PointerDeviceKind.touch,
+        PointerDeviceKind.mouse,
+        PointerDeviceKind.trackpad,
+        PointerDeviceKind.stylus,
+        PointerDeviceKind.invertedStylus,
+      };
 }

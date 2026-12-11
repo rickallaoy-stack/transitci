@@ -1,4 +1,4 @@
-package com.example.transit_ci
+package com.transitci.app
 
 import io.flutter.embedding.android.FlutterActivity
 
