@@ -1,29 +1,63 @@
+import 'package:flutter/foundation.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import '../core/theme/explorer_theme.dart';
 
 class SettingsService {
   static const _keyAutoTheme = 'auto_theme';
   static const _keyNightMode = 'night_mode';
+  static const _keyAmbienceMode = 'explorer_ambience_mode';
   static const _keyExplorerGraphicsQuality = 'explorer_graphics_quality';
 
-  static Future<bool> getNightMode() async {
-    final prefs = await SharedPreferences.getInstance();
-    final storedMode = prefs.getBool(_keyNightMode);
-    if (storedMode != null) return storedMode;
+  /// Source de vérité unique partagée entre l'accueil, la navigation et les
+  /// réglages pour éviter toute désynchronisation du mode d'ambiance.
+  static final ValueNotifier<ExplorerAmbienceMode> ambienceModeNotifier =
+      ValueNotifier<ExplorerAmbienceMode>(ExplorerAmbienceMode.auto);
 
-    // Migrate the previous automatic switch to the mode visible right now.
-    final wasAutomatic = prefs.getBool(_keyAutoTheme) ?? false;
-    final hour = DateTime.now().hour;
-    final migratedMode = wasAutomatic && (hour >= 19 || hour < 6);
-    await prefs.setBool(_keyNightMode, migratedMode);
+  static Future<ExplorerAmbienceMode> getAmbienceMode() async {
+    final prefs = await SharedPreferences.getInstance();
+    final stored = prefs.getString(_keyAmbienceMode);
+    if (stored != null) {
+      final parsed = ExplorerAmbienceMode.values.firstWhere(
+        (m) => m.name == stored,
+        orElse: () => ExplorerAmbienceMode.auto,
+      );
+      ambienceModeNotifier.value = parsed;
+      return parsed;
+    }
+
+    // Migration depuis l'ancien réglage booléen `night_mode` :
+    // clé absente → Auto ; true → Nuit ; false → Jour.
+    final legacyNight = prefs.getBool(_keyNightMode);
+    final migrated = switch (legacyNight) {
+      true => ExplorerAmbienceMode.night,
+      false => ExplorerAmbienceMode.day,
+      null => ExplorerAmbienceMode.auto,
+    };
+    await prefs.setString(_keyAmbienceMode, migrated.name);
+    await prefs.remove(_keyNightMode);
     await prefs.remove(_keyAutoTheme);
-    return migratedMode;
+    ambienceModeNotifier.value = migrated;
+    return migrated;
+  }
+
+  static Future<void> setAmbienceMode(ExplorerAmbienceMode mode) async {
+    final prefs = await SharedPreferences.getInstance();
+    await prefs.setString(_keyAmbienceMode, mode.name);
+    await prefs.remove(_keyNightMode);
+    await prefs.remove(_keyAutoTheme);
+    ambienceModeNotifier.value = mode;
+  }
+
+  /// Façade rétrocompatible pour les écrans secondaires encore binaires.
+  static Future<bool> getNightMode({DateTime? now}) async {
+    final mode = await getAmbienceMode();
+    return mode.resolve(now) == ExplorerAmbience.night;
   }
 
   static Future<void> setNightMode(bool value) async {
-    final prefs = await SharedPreferences.getInstance();
-    await prefs.setBool(_keyNightMode, value);
-    await prefs.remove(_keyAutoTheme);
+    await setAmbienceMode(
+      value ? ExplorerAmbienceMode.night : ExplorerAmbienceMode.day,
+    );
   }
 
   static Future<ExplorerGraphicsQuality> getExplorerGraphicsQuality() async {

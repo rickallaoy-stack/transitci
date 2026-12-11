@@ -10,17 +10,126 @@ void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
 
   group('ExplorerTheme', () {
-    test('switches ambience at the Abidjan day and night boundaries', () {
+    test('switches ambience at exact Abidjan UTC boundaries', () {
+      // Nuit → Aube (05:30 UTC)
       expect(
-        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 12)),
-        ExplorerAmbience.day,
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 0, 0)),
+        ExplorerAmbience.night,
       );
       expect(
-        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 18)),
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 5, 29)),
+        ExplorerAmbience.night,
+      );
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 5, 30)),
         ExplorerAmbience.twilight,
       );
       expect(
-        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 22)),
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 6, 29)),
+        ExplorerAmbience.twilight,
+      );
+
+      // Aube → Jour (06:30 UTC)
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 6, 30)),
+        ExplorerAmbience.day,
+      );
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 12, 0)),
+        ExplorerAmbience.day,
+      );
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 17, 29)),
+        ExplorerAmbience.day,
+      );
+
+      // Jour → Crépuscule du soir (17:30 UTC)
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 17, 30)),
+        ExplorerAmbience.twilight,
+      );
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 18, 0)),
+        ExplorerAmbience.twilight,
+      );
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 18, 59)),
+        ExplorerAmbience.twilight,
+      );
+
+      // Crépuscule → Nuit (19:00 UTC)
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 19, 0)),
+        ExplorerAmbience.night,
+      );
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.utc(2026, 1, 1, 22, 0)),
+        ExplorerAmbience.night,
+      );
+
+      // Indépendant du fuseau du téléphone : 19:45+02:00 == 17:45 UTC (crépuscule).
+      expect(
+        ExplorerTheme.ambienceAt(DateTime.parse('2026-01-01T19:45:00+02:00')),
+        ExplorerAmbience.twilight,
+      );
+    });
+
+    test('resolves all 4 ambience modes and skips reload when unchanged', () {
+      final noon = DateTime.utc(2026, 1, 1, 12, 0);
+      final dusk = DateTime.utc(2026, 1, 1, 17, 30);
+      final duskLater = DateTime.utc(2026, 1, 1, 18, 15);
+      final night = DateTime.utc(2026, 1, 1, 19, 0);
+
+      expect(ExplorerAmbienceMode.auto.resolve(noon), ExplorerAmbience.day);
+      expect(ExplorerAmbienceMode.auto.resolve(dusk), ExplorerAmbience.twilight);
+      expect(ExplorerAmbienceMode.day.resolve(night), ExplorerAmbience.day);
+      expect(
+        ExplorerAmbienceMode.twilight.resolve(noon),
+        ExplorerAmbience.twilight,
+      );
+      expect(ExplorerAmbienceMode.night.resolve(noon), ExplorerAmbience.night);
+
+      // Aucun rechargement si l'ambiance résolue n'a pas changé.
+      expect(
+        ExplorerTheme.nextAmbienceIfChanged(
+          current: ExplorerAmbience.day,
+          mode: ExplorerAmbienceMode.auto,
+          now: noon,
+        ),
+        isNull,
+      );
+      expect(
+        ExplorerTheme.nextAmbienceIfChanged(
+          current: ExplorerAmbience.twilight,
+          mode: ExplorerAmbienceMode.auto,
+          now: duskLater,
+        ),
+        isNull,
+      );
+      expect(
+        ExplorerTheme.nextAmbienceIfChanged(
+          current: ExplorerAmbience.twilight,
+          mode: ExplorerAmbienceMode.twilight,
+          now: night,
+        ),
+        isNull,
+      );
+
+      // Rechargement uniquement au franchissement d'une borne.
+      expect(
+        ExplorerTheme.nextAmbienceIfChanged(
+          current: ExplorerAmbience.day,
+          mode: ExplorerAmbienceMode.auto,
+          now: dusk,
+        ),
+        ExplorerAmbience.twilight,
+      );
+      expect(
+        ExplorerTheme.nextAmbienceIfChanged(
+          current: ExplorerAmbience.twilight,
+          mode: ExplorerAmbienceMode.auto,
+          now: night,
+        ),
         ExplorerAmbience.night,
       );
     });
@@ -48,14 +157,39 @@ void main() {
     expect(ExplorerGraphicsQuality.economical.description, isNotEmpty);
   });
 
-  test('night mode is an explicit persisted day/night choice', () async {
+  test('migrates legacy night_mode: absent -> auto, true -> night, false -> day',
+      () async {
+    SharedPreferences.setMockInitialValues({});
+    expect(await SettingsService.getAmbienceMode(), ExplorerAmbienceMode.auto);
+    expect(SettingsService.ambienceModeNotifier.value, ExplorerAmbienceMode.auto);
+
+    SharedPreferences.setMockInitialValues({'night_mode': true});
+    expect(await SettingsService.getAmbienceMode(), ExplorerAmbienceMode.night);
+    expect(SettingsService.ambienceModeNotifier.value, ExplorerAmbienceMode.night);
+
+    SharedPreferences.setMockInitialValues({'night_mode': false});
+    expect(await SettingsService.getAmbienceMode(), ExplorerAmbienceMode.day);
+    expect(SettingsService.ambienceModeNotifier.value, ExplorerAmbienceMode.day);
+  });
+
+  test('persists all 4 ambience modes and keeps night_mode facade consistent',
+      () async {
     SharedPreferences.setMockInitialValues({});
 
-    expect(await SettingsService.getNightMode(), isFalse);
+    for (final mode in ExplorerAmbienceMode.values) {
+      await SettingsService.setAmbienceMode(mode);
+      expect(await SettingsService.getAmbienceMode(), mode);
+      expect(SettingsService.ambienceModeNotifier.value, mode);
+    }
+
+    final noon = DateTime.utc(2026, 1, 1, 12, 0);
     await SettingsService.setNightMode(true);
-    expect(await SettingsService.getNightMode(), isTrue);
+    expect(await SettingsService.getAmbienceMode(), ExplorerAmbienceMode.night);
+    expect(await SettingsService.getNightMode(now: noon), isTrue);
+
     await SettingsService.setNightMode(false);
-    expect(await SettingsService.getNightMode(), isFalse);
+    expect(await SettingsService.getAmbienceMode(), ExplorerAmbienceMode.day);
+    expect(await SettingsService.getNightMode(now: noon), isFalse);
   });
 
   test('immersive day and night styles keep 3D buildings until 2D is chosen',

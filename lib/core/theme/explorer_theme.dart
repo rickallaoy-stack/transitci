@@ -2,6 +2,8 @@ import 'package:flutter/material.dart';
 
 enum ExplorerAmbience { day, twilight, night }
 
+enum ExplorerAmbienceMode { auto, day, twilight, night }
+
 enum ExplorerGraphicsQuality { auto, high, economical }
 
 class ExplorerMapPalette {
@@ -102,6 +104,13 @@ class ExplorerTheme {
   static const Duration avatarInterpolation = Duration(milliseconds: 850);
   static const String arenaConcept = 'Relais';
 
+  /// Plages horaires fixes d'Abidjan (UTC / GMT+0 toute l'année),
+  /// exprimées en minutes depuis minuit UTC.
+  static const int dawnStartMinutesUtc = 5 * 60 + 30; // 05:30 — aube
+  static const int dayStartMinutesUtc = 6 * 60 + 30; // 06:30 — plein jour
+  static const int duskStartMinutesUtc = 17 * 60 + 30; // 17:30 — coucher
+  static const int nightStartMinutesUtc = 19 * 60; // 19:00 — nuit
+
   static const ExplorerMapPalette day = ExplorerMapPalette(
     background: '#E6EAE6',
     land: '#ECEFEB',
@@ -196,12 +205,26 @@ class ExplorerTheme {
   );
 
   static ExplorerAmbience ambienceAt(DateTime time) {
-    final hour = time.toUtc().hour;
-    if (hour >= 6 && hour < 17) return ExplorerAmbience.day;
-    if ((hour >= 17 && hour < 20) || (hour >= 5 && hour < 6)) {
+    final utc = time.toUtc();
+    final minutes = utc.hour * 60 + utc.minute;
+    if (minutes >= dayStartMinutesUtc && minutes < duskStartMinutesUtc) {
+      return ExplorerAmbience.day;
+    }
+    if ((minutes >= dawnStartMinutesUtc && minutes < dayStartMinutesUtc) ||
+        (minutes >= duskStartMinutesUtc && minutes < nightStartMinutesUtc)) {
       return ExplorerAmbience.twilight;
     }
     return ExplorerAmbience.night;
+  }
+
+  /// Retourne la nouvelle ambiance si et seulement si elle diffère de [current].
+  static ExplorerAmbience? nextAmbienceIfChanged({
+    required ExplorerAmbience current,
+    required ExplorerAmbienceMode mode,
+    DateTime? now,
+  }) {
+    final next = mode.resolve(now);
+    return next == current ? null : next;
   }
 
   static ExplorerMapPalette paletteFor(ExplorerAmbience ambience) =>
@@ -213,6 +236,51 @@ class ExplorerTheme {
 
   static Color get textOnMap => ink;
   static Color get textOnNightMap => nightLabel;
+}
+
+extension ExplorerAmbienceLabel on ExplorerAmbience {
+  String get label => switch (this) {
+    ExplorerAmbience.day => 'Jour',
+    ExplorerAmbience.twilight => 'Crépuscule',
+    ExplorerAmbience.night => 'Nuit',
+  };
+
+  IconData get icon => switch (this) {
+    ExplorerAmbience.day => Icons.light_mode_rounded,
+    ExplorerAmbience.twilight => Icons.wb_twilight_rounded,
+    ExplorerAmbience.night => Icons.dark_mode_rounded,
+  };
+}
+
+extension ExplorerAmbienceModeX on ExplorerAmbienceMode {
+  String get label => switch (this) {
+    ExplorerAmbienceMode.auto => 'Auto',
+    ExplorerAmbienceMode.day => 'Jour',
+    ExplorerAmbienceMode.twilight => 'Crépuscule',
+    ExplorerAmbienceMode.night => 'Nuit',
+  };
+
+  IconData get icon => switch (this) {
+    ExplorerAmbienceMode.auto => Icons.brightness_auto_rounded,
+    ExplorerAmbienceMode.day => Icons.light_mode_rounded,
+    ExplorerAmbienceMode.twilight => Icons.wb_twilight_rounded,
+    ExplorerAmbienceMode.night => Icons.dark_mode_rounded,
+  };
+
+  ExplorerAmbience resolve([DateTime? now]) => switch (this) {
+    ExplorerAmbienceMode.auto => ExplorerTheme.ambienceAt(now ?? DateTime.now()),
+    ExplorerAmbienceMode.day => ExplorerAmbience.day,
+    ExplorerAmbienceMode.twilight => ExplorerAmbience.twilight,
+    ExplorerAmbienceMode.night => ExplorerAmbience.night,
+  };
+
+  String descriptionFor([DateTime? now]) => switch (this) {
+    ExplorerAmbienceMode.auto =>
+      'Automatique selon Abidjan (${resolve(now).label})',
+    ExplorerAmbienceMode.day => 'Carte claire en permanence',
+    ExplorerAmbienceMode.twilight => 'Ambiance dorée aube / coucher',
+    ExplorerAmbienceMode.night => 'Carte sombre en permanence',
+  };
 }
 
 extension ExplorerGraphicsQualityLabel on ExplorerGraphicsQuality {

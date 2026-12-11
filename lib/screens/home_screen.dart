@@ -69,7 +69,10 @@ class _HomeScreenState extends State<HomeScreen>
   bool _isLoading = true;
   bool _isSearching = false;
   bool _rechercheActive = false;
-  bool _nightMode = false;
+  ExplorerAmbienceMode _ambienceMode = SettingsService.ambienceModeNotifier.value;
+  ExplorerAmbience _resolvedAmbience =
+      SettingsService.ambienceModeNotifier.value.resolve();
+  Timer? _ambienceTimer;
   String? _mapStyleString;
   String? _errorMessage;
   bool _mapReady = false;
@@ -115,9 +118,7 @@ class _HomeScreenState extends State<HomeScreen>
   static const LatLng _origineParDefaut = LatLng(5.3600, -4.0083);
 
   // ── Getters ─────────────────────────────────────────────────────
-  bool get _isNight {
-    return _nightMode;
-  }
+  bool get _isNight => _resolvedAmbience == ExplorerAmbience.night;
 
   bool get _canSearch =>
       _destNom != null && _destLat != null && _destLon != null;
@@ -138,6 +139,7 @@ class _HomeScreenState extends State<HomeScreen>
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    SettingsService.ambienceModeNotifier.addListener(_onAmbienceSettingChanged);
     _loadSettings();
     _chargerGtfsEnArrierePlan();
     GuideService().start();
@@ -161,39 +163,77 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _loadSettings() async {
-    final nightMode = await SettingsService.getNightMode();
-    String style;
-    try {
-      style = await MapConfig.loadExplorerStyle(
-        nightMode ? ExplorerAmbience.night : ExplorerAmbience.day,
-        includeBuildings: true,
-      );
-    } catch (_) {
-      style = nightMode ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
-    }
+    final mode = await SettingsService.getAmbienceMode();
+    final ambience = mode.resolve();
+    final style = await _loadStyleForAmbience(ambience);
     if (!mounted) return;
     setState(() {
-      _nightMode = nightMode;
+      _ambienceMode = mode;
+      _resolvedAmbience = ambience;
       _mapStyleString = style;
     });
+    _configureAmbienceTimer();
     final controller = _mapController;
     if (controller != null) await controller.setStyle(style);
   }
 
-  Future<void> _setNightMode(bool value) async {
-    await SettingsService.setNightMode(value);
-    String style;
+  Future<String> _loadStyleForAmbience(ExplorerAmbience ambience) async {
     try {
-      style = await MapConfig.loadExplorerStyle(
-        value ? ExplorerAmbience.night : ExplorerAmbience.day,
+      return await MapConfig.loadExplorerStyle(
+        ambience,
         includeBuildings: true,
       );
     } catch (_) {
-      style = value ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
+      return ambience == ExplorerAmbience.night
+          ? MapConfig.styleUrlDark
+          : MapConfig.styleUrlHybrid;
     }
+  }
+
+  void _configureAmbienceTimer() {
+    _ambienceTimer?.cancel();
+    _ambienceTimer = null;
+    if (_ambienceMode == ExplorerAmbienceMode.auto) {
+      _ambienceTimer = Timer.periodic(
+        ExplorerTheme.ambientCheckInterval,
+        (_) => _syncAutoAmbience(),
+      );
+    }
+  }
+
+  Future<void> _syncAutoAmbience() async {
+    if (!mounted || _ambienceMode != ExplorerAmbienceMode.auto) return;
+    final next = ExplorerTheme.nextAmbienceIfChanged(
+      current: _resolvedAmbience,
+      mode: _ambienceMode,
+    );
+    if (next == null) return;
+    await _applyResolvedAmbience(next);
+  }
+
+  void _onAmbienceSettingChanged() {
+    if (!mounted) return;
+    final mode = SettingsService.ambienceModeNotifier.value;
+    final next = ExplorerTheme.nextAmbienceIfChanged(
+      current: _resolvedAmbience,
+      mode: mode,
+    );
+    setState(() => _ambienceMode = mode);
+    _configureAmbienceTimer();
+    if (next != null) {
+      unawaited(_applyResolvedAmbience(next));
+    }
+  }
+
+  Future<void> _setAmbienceMode(ExplorerAmbienceMode mode) async {
+    await SettingsService.setAmbienceMode(mode);
+  }
+
+  Future<void> _applyResolvedAmbience(ExplorerAmbience ambience) async {
+    final style = await _loadStyleForAmbience(ambience);
     if (!mounted) return;
     setState(() {
-      _nightMode = value;
+      _resolvedAmbience = ambience;
       _mapStyleString = style;
     });
     final controller = _mapController;
@@ -804,7 +844,11 @@ if (_lastPositionUpdate != null &&
                     begin: Alignment.topCenter,
                     end: Alignment.bottomCenter,
                     colors: [
-                      _isNight ? AppTheme.darkOverlay : const Color(0xCCFFFFFF),
+                      _isNight
+                          ? AppTheme.darkOverlay
+                          : (_resolvedAmbience == ExplorerAmbience.twilight
+                              ? const Color(0xBBEED8BC)
+                              : const Color(0xCCFFFFFF)),
                       Colors.transparent,
                     ],
                   ),
@@ -821,12 +865,13 @@ if (_lastPositionUpdate != null &&
             child: ValueListenableBuilder<bool>(
               valueListenable: OfflineCacheService.instance.offline,
               builder: (context, isOffline, _) => HomeHeader(
-                isNightMode: _nightMode,
+                ambienceMode: _ambienceMode,
+                resolvedAmbience: _resolvedAmbience,
                 isNight: _isNight,
                 isLoading: _isLoading,
                 isOffline: isOffline,
                 lastSync: OfflineCacheService.instance.lastSync.value,
-                onNightModeChanged: _setNightMode,
+                onAmbienceModeChanged: _setAmbienceMode,
               ),
             ),
           ),
@@ -1170,7 +1215,9 @@ if (_lastPositionUpdate != null &&
 
   @override
   void dispose() {
+    SettingsService.ambienceModeNotifier.removeListener(_onAmbienceSettingChanged);
     WidgetsBinding.instance.removeObserver(this);
+    _ambienceTimer?.cancel();
     _cameraDebounce?.cancel();
     _vehiculeTimer?.cancel();
     _loadingTimeout?.cancel();

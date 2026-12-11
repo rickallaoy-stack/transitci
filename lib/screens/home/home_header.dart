@@ -1,20 +1,23 @@
 import 'package:flutter/material.dart';
+import '../../core/theme/explorer_theme.dart';
 
 class HomeHeader extends StatelessWidget {
   const HomeHeader({
     super.key,
-    required this.isNightMode,
+    required this.ambienceMode,
+    required this.resolvedAmbience,
     required this.isLoading,
     required this.isNight,
-    required this.onNightModeChanged,
+    required this.onAmbienceModeChanged,
     this.isOffline = false,
     this.lastSync,
   });
 
-  final bool isNightMode;
+  final ExplorerAmbienceMode ambienceMode;
+  final ExplorerAmbience resolvedAmbience;
   final bool isLoading;
   final bool isNight;
-  final ValueChanged<bool> onNightModeChanged;
+  final ValueChanged<ExplorerAmbienceMode> onAmbienceModeChanged;
 
   /// `true` quand les données affichées proviennent du cache Hive.
   final bool isOffline;
@@ -62,10 +65,11 @@ class HomeHeader extends StatelessWidget {
               ),
             ),
             const Spacer(),
-            _NightModeButton(
-              isNightMode: isNightMode,
+            _AmbienceModeButton(
+              ambienceMode: ambienceMode,
+              resolvedAmbience: resolvedAmbience,
               isNight: isNight,
-              onChanged: onNightModeChanged,
+              onChanged: onAmbienceModeChanged,
             ),
           ],
         ),
@@ -129,65 +133,122 @@ class _OfflineBadge extends StatelessWidget {
   }
 }
 
-class _NightModeButton extends StatelessWidget {
-  const _NightModeButton({
-    required this.isNightMode,
+class _AmbienceModeButton extends StatelessWidget {
+  const _AmbienceModeButton({
+    required this.ambienceMode,
+    required this.resolvedAmbience,
     required this.isNight,
     required this.onChanged,
   });
 
-  final bool isNightMode;
+  final ExplorerAmbienceMode ambienceMode;
+  final ExplorerAmbience resolvedAmbience;
   final bool isNight;
-  final ValueChanged<bool> onChanged;
+  final ValueChanged<ExplorerAmbienceMode> onChanged;
+
+  Color get _accentColor => switch (resolvedAmbience) {
+    ExplorerAmbience.night => ExplorerTheme.lagoon,
+    ExplorerAmbience.twilight => ExplorerTheme.mango,
+    ExplorerAmbience.day => ExplorerTheme.lagoonDeep,
+  };
 
   @override
   Widget build(BuildContext context) {
-    final pillBg = isNightMode
+    final isTwilight = resolvedAmbience == ExplorerAmbience.twilight;
+    final pillBg = isNight
         ? const Color.fromRGBO(24, 175, 192, 0.2)
-        : (isNight
-            ? const Color.fromRGBO(255, 255, 255, 0.15)
-            : Colors.grey.shade200);
-    final pillBorder = isNightMode
-        ? const Color(0xFF18AFC0)
-        : (isNight ? Colors.white24 : Colors.grey.shade300);
+        : (isTwilight
+            ? const Color.fromRGBO(245, 167, 66, 0.22)
+            : Colors.white.withValues(alpha: 0.92));
+    final pillBorder = isNight
+        ? ExplorerTheme.lagoon
+        : (isTwilight ? ExplorerTheme.mango : Colors.grey.shade300);
+    final labelColor = isNight ? Colors.white : ExplorerTheme.ink;
+    final menuBg = isNight ? ExplorerTheme.nightSurface : Colors.white;
 
-    return GestureDetector(
-      onTap: () async {
-        final newValue = !isNightMode;
-        onChanged(newValue);
-      },
-      child: Tooltip(
-        message: isNightMode ? 'Passer au mode jour' : 'Passer au mode nuit',
-        child: AnimatedContainer(
-          duration: const Duration(milliseconds: 300),
-          constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
-          padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
-          decoration: BoxDecoration(
-            color: pillBg,
-            borderRadius: BorderRadius.circular(20),
-            border: Border.all(color: pillBorder),
-          ),
+    return PopupMenuButton<ExplorerAmbienceMode>(
+      key: const ValueKey('ambience-mode-button'),
+      tooltip: 'Choisir l’ambiance de la carte',
+      initialValue: ambienceMode,
+      offset: const Offset(0, 52),
+      color: menuBg,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(16),
+      ),
+      onSelected: onChanged,
+      itemBuilder: (context) => ExplorerAmbienceMode.values.map((mode) {
+        final selected = mode == ambienceMode;
+        final itemLabel = mode == ExplorerAmbienceMode.auto
+            ? '${mode.label} (${mode.resolve().label})'
+            : mode.label;
+        final itemAccent = switch (mode) {
+          ExplorerAmbienceMode.twilight => ExplorerTheme.mango,
+          ExplorerAmbienceMode.night => ExplorerTheme.lagoon,
+          _ => ExplorerTheme.lagoonDeep,
+        };
+        return PopupMenuItem<ExplorerAmbienceMode>(
+          key: ValueKey('ambience-mode-${mode.name}'),
+          value: mode,
           child: Row(
-            mainAxisSize: MainAxisSize.min,
             children: [
               Icon(
-                isNightMode ? Icons.light_mode_rounded : Icons.dark_mode_rounded,
+                mode.icon,
                 size: 18,
-                color: isNightMode
-                    ? const Color(0xFF18AFC0)
+                color: selected
+                    ? itemAccent
                     : (isNight ? Colors.white70 : Colors.grey.shade700),
               ),
-              const SizedBox(width: 5),
-              Text(
-                isNightMode ? 'Jour' : 'Nuit',
-                style: TextStyle(
-                  color: isNight ? Colors.white : const Color(0xFF16343B),
-                  fontSize: 12,
-                  fontWeight: FontWeight.w700,
+              const SizedBox(width: 10),
+              Expanded(
+                child: Text(
+                  itemLabel,
+                  style: TextStyle(
+                    color: labelColor,
+                    fontSize: 13,
+                    fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                  ),
                 ),
               ),
+              if (selected)
+                Icon(Icons.check_rounded, size: 16, color: itemAccent),
             ],
           ),
+        );
+      }).toList(),
+      child: Container(
+        constraints: const BoxConstraints(minWidth: 48, minHeight: 48),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 6),
+        decoration: BoxDecoration(
+          color: pillBg,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: pillBorder),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              ambienceMode == ExplorerAmbienceMode.auto
+                  ? Icons.brightness_auto_rounded
+                  : resolvedAmbience.icon,
+              size: 18,
+              color: _accentColor,
+            ),
+            const SizedBox(width: 5),
+            Text(
+              ambienceMode.label,
+              style: TextStyle(
+                color: labelColor,
+                fontSize: 12,
+                fontWeight: FontWeight.w700,
+              ),
+            ),
+            const SizedBox(width: 2),
+            Icon(
+              Icons.keyboard_arrow_down_rounded,
+              size: 16,
+              color: isNight ? Colors.white70 : Colors.grey.shade700,
+            ),
+          ],
         ),
       ),
     );

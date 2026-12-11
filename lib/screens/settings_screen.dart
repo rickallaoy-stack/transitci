@@ -13,28 +13,41 @@ class SettingsScreen extends StatefulWidget {
 }
 
 class _SettingsScreenState extends State<SettingsScreen> {
-  bool _nightMode = false;
+  ExplorerAmbienceMode _ambienceMode =
+      SettingsService.ambienceModeNotifier.value;
   ExplorerGraphicsQuality _graphicsQuality = ExplorerGraphicsQuality.auto;
 
   @override
   void initState() {
     super.initState();
+    SettingsService.ambienceModeNotifier.addListener(_onAmbienceChanged);
     _loadSettings();
   }
 
+  @override
+  void dispose() {
+    SettingsService.ambienceModeNotifier.removeListener(_onAmbienceChanged);
+    super.dispose();
+  }
+
+  void _onAmbienceChanged() {
+    if (!mounted) return;
+    setState(() {
+      _ambienceMode = SettingsService.ambienceModeNotifier.value;
+    });
+  }
+
   Future<void> _loadSettings() async {
-    final auto = await SettingsService.getNightMode();
+    final mode = await SettingsService.getAmbienceMode();
     final quality = await SettingsService.getExplorerGraphicsQuality();
     if (!mounted) return;
     setState(() {
-      _nightMode = auto;
+      _ambienceMode = mode;
       _graphicsQuality = quality;
     });
   }
 
-  bool get _isNight {
-    return _nightMode;
-  }
+  bool get _isNight => _ambienceMode.resolve() == ExplorerAmbience.night;
 
   Color get _bgColor => _isNight ? AppTheme.darkBg : const Color(0xFFF5F5F5);
   Color get _cardColor => _isNight ? AppTheme.darkSurfaceBright : Colors.white;
@@ -53,18 +66,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
               padding: const EdgeInsets.all(16),
               children: [
                 _buildSection('Apparence', [
-                  _buildToggle(
-                    icon: _nightMode ? Icons.dark_mode_rounded : Icons.light_mode_rounded,
-                    titre: 'Mode nuit',
-                    description: _nightMode ? 'Activé · appuie pour passer au jour' : 'Désactivé · appuie pour passer à la nuit',
-                    valeur: _nightMode,
-                    couleur: const Color(0xFFFF6B2B),
-                    onChanged: (val) async {
-                      HapticFeedback.lightImpact();
-                      await SettingsService.setNightMode(val);
-                      setState(() => _nightMode = val);
-                    },
-                  ),
+                  _buildAmbienceControl(),
                   _buildQualityControl(),
                 ]),
 
@@ -116,6 +118,78 @@ class _SettingsScreenState extends State<SettingsScreen> {
                 ]),
               ],
             ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAmbienceControl() {
+    final resolved = _ambienceMode.resolve();
+    final accent = switch (resolved) {
+      ExplorerAmbience.twilight => ExplorerTheme.mango,
+      ExplorerAmbience.night => ExplorerTheme.lagoon,
+      ExplorerAmbience.day => const Color(0xFFFF6B2B),
+    };
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
+      child: Row(
+        children: [
+          Container(
+            width: 36,
+            height: 36,
+            decoration: BoxDecoration(
+              color: accent.withValues(alpha: 0.15),
+              borderRadius: BorderRadius.circular(ExplorerTheme.radiusSmall),
+            ),
+            child: Icon(_ambienceMode.icon, color: accent, size: 18),
+          ),
+          const SizedBox(width: 14),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  'Ambiance carte',
+                  style: TextStyle(
+                    color: _textColor,
+                    fontWeight: FontWeight.w600,
+                    fontSize: 14,
+                  ),
+                ),
+                Text(
+                  _ambienceMode.descriptionFor(),
+                  style: TextStyle(color: _subTextColor, fontSize: 11),
+                ),
+              ],
+            ),
+          ),
+          const SizedBox(width: 8),
+          DropdownButton<ExplorerAmbienceMode>(
+            value: _ambienceMode,
+            dropdownColor: _cardColor,
+            style: TextStyle(color: _textColor, fontSize: 13),
+            underline: const SizedBox.shrink(),
+            borderRadius: BorderRadius.circular(ExplorerTheme.radiusSmall),
+            items: ExplorerAmbienceMode.values
+                .map((mode) => DropdownMenuItem(
+                      value: mode,
+                      child: Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          Icon(mode.icon, size: 16, color: accent),
+                          const SizedBox(width: 6),
+                          Text(mode.label),
+                        ],
+                      ),
+                    ))
+                .toList(),
+            onChanged: (mode) async {
+              if (mode == null) return;
+              HapticFeedback.selectionClick();
+              await SettingsService.setAmbienceMode(mode);
+            },
           ),
         ],
       ),
@@ -270,52 +344,6 @@ class _SettingsScreenState extends State<SettingsScreen> {
           ),
         ),
       ],
-    );
-  }
-
-  Widget _buildToggle({
-    required IconData icon,
-    required String titre,
-    required String description,
-    required bool valeur,
-    required Color couleur,
-    required Function(bool) onChanged,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-      child: Row(
-        children: [
-          Container(
-            width: 36, height: 36,
-            decoration: BoxDecoration(
-              color: couleur.withValues(alpha: 0.15),
-              borderRadius: BorderRadius.circular(10),
-            ),
-            child: Icon(icon, color: couleur, size: 18),
-          ),
-          const SizedBox(width: 14),
-          Expanded(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                Text(titre,
-                    style: TextStyle(
-                        color: _textColor,
-                        fontWeight: FontWeight.w600,
-                        fontSize: 14)),
-                Text(description,
-                    style: TextStyle(
-                        color: _subTextColor, fontSize: 11)),
-              ],
-            ),
-          ),
-          Switch(
-            value: valeur,
-            onChanged: onChanged,
-            activeThumbColor: couleur,
-          ),
-        ],
-      ),
     );
   }
 
