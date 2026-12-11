@@ -293,7 +293,11 @@ class _NavigationScreenState extends State<NavigationScreen>
     final ambience = nightMode ? ExplorerAmbience.night : ExplorerAmbience.day;
     String mapStyle;
     try {
-      mapStyle = await MapConfig.loadExplorerStyle(ambience);
+      mapStyle = await MapConfig.loadExplorerStyle(
+        ambience,
+        includeBuildings: quality != ExplorerGraphicsQuality.economical,
+        navigationMode: true,
+      );
     } catch (_) {
       mapStyle = nightMode ? MapConfig.styleUrlDark : MapConfig.styleUrlHybrid;
     }

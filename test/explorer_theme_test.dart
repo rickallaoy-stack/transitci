@@ -82,4 +82,77 @@ void main() {
     expect(day['layers'][0]['paint']['background-color'],
         isNot(night['layers'][0]['paint']['background-color']));
   });
+
+  test('road hierarchy resolves all placeholders across day, twilight and night',
+      () async {
+    const expectedRoadLayers = [
+      'explorer-roads-pedestrian',
+      'explorer-roads-rail',
+      'explorer-roads-rail-dash',
+      'explorer-roads-residential-casing',
+      'explorer-roads-residential',
+      'explorer-roads-secondary-casing',
+      'explorer-roads-secondary',
+      'explorer-roads-primary-casing',
+      'explorer-roads-primary',
+      'explorer-roads-motorway-casing',
+      'explorer-roads-motorway',
+      'explorer-bridges-casing',
+      'explorer-bridges-fill',
+    ];
+
+    for (final ambience in ExplorerAmbience.values) {
+      final raw = await MapConfig.loadExplorerStyle(ambience);
+      expect(raw, isNot(contains('{{')));
+
+      final style = jsonDecode(raw) as Map<String, dynamic>;
+      final layerIds = (style['layers'] as List)
+          .map((layer) => (layer as Map<String, dynamic>)['id'] as String)
+          .toList();
+
+      for (final id in expectedRoadLayers) {
+        expect(layerIds, contains(id));
+      }
+      expect(layerIds.indexOf('explorer-buildings-3d'),
+          lessThan(layerIds.indexOf('explorer-roads-pedestrian')));
+      expect(layerIds.indexOf('explorer-bridges-fill'),
+          lessThan(layerIds.indexOf('explorer-road-labels')));
+    }
+  });
+
+  test('terrain layers, filtered road labels, and subtle navigation buildings',
+      () async {
+    final explorer = jsonDecode(
+      await MapConfig.loadExplorerStyle(ExplorerAmbience.day),
+    ) as Map<String, dynamic>;
+    final nav = jsonDecode(
+      await MapConfig.loadExplorerStyle(
+        ExplorerAmbience.day,
+        navigationMode: true,
+      ),
+    ) as Map<String, dynamic>;
+
+    Map<String, dynamic> findLayer(Map<String, dynamic> style, String id) =>
+        (style['layers'] as List)
+            .cast<Map<String, dynamic>>()
+            .firstWhere((l) => l['id'] == id);
+
+    expect(findLayer(explorer, 'explorer-forest')['filter'], contains('wood'));
+    expect(findLayer(explorer, 'explorer-sand-beach')['filter'], contains('sand'));
+    expect(findLayer(explorer, 'explorer-sport-pitch')['filter'], contains('pitch'));
+    expect(findLayer(explorer, 'explorer-buildings-footprint')['minzoom'], 13.5);
+
+    final roadLabels = findLayer(explorer, 'explorer-road-labels');
+    expect(roadLabels['minzoom'], greaterThanOrEqualTo(14.5));
+    expect(jsonEncode(roadLabels['filter']), contains('primary'));
+    expect(jsonEncode(roadLabels['filter']), isNot(contains('minor')));
+
+    final explorerOpacity =
+        findLayer(explorer, 'explorer-buildings-3d')['paint']['fill-extrusion-opacity']
+            as List;
+    final navOpacity =
+        findLayer(nav, 'explorer-buildings-3d')['paint']['fill-extrusion-opacity']
+            as List;
+    expect((navOpacity.last as num), lessThan(explorerOpacity.last as num));
+  });
 }

@@ -28,6 +28,7 @@ class MapConfig {
   static Future<String> loadExplorerStyle(
     ExplorerAmbience ambience, {
     bool includeBuildings = true,
+    bool navigationMode = false,
   }) async {
     final palette = ExplorerTheme.paletteFor(ambience);
     final style = await rootBundle.loadString('assets/map_style/explorer.json');
@@ -37,11 +38,28 @@ class MapConfig {
       '{{MAP_LAND}}': palette.land,
       '{{MAP_LANDUSE}}': palette.landUse,
       '{{MAP_VEGETATION}}': palette.vegetation,
+      '{{MAP_FOREST}}': palette.forest,
+      '{{MAP_SPORT}}': palette.sport,
+      '{{MAP_BEACH}}': palette.beach,
       '{{MAP_WATER}}': palette.water,
       '{{MAP_WATERWAY}}': palette.waterway,
       '{{MAP_ROAD_CASING}}': palette.roadCasing,
       '{{MAP_ROAD}}': palette.road,
+      '{{MAP_ROAD_MOTORWAY}}': palette.roadMotorway,
+      '{{MAP_ROAD_MOTORWAY_CASING}}': palette.roadMotorwayCasing,
+      '{{MAP_ROAD_PRIMARY}}': palette.roadPrimary,
+      '{{MAP_ROAD_PRIMARY_CASING}}': palette.roadPrimaryCasing,
+      '{{MAP_ROAD_SECONDARY}}': palette.roadSecondary,
+      '{{MAP_ROAD_RESIDENTIAL}}': palette.roadResidential,
+      '{{MAP_ROAD_PEDESTRIAN}}': palette.roadPedestrian,
+      '{{MAP_ROAD_RAIL}}': palette.roadRail,
+      '{{MAP_ROAD_RAIL_DASH}}': palette.roadRailDash,
+      '{{MAP_BRIDGE_CASING}}': palette.bridgeCasing,
       '{{MAP_BUILDING}}': palette.building,
+      '{{MAP_BUILDING_LOW}}': palette.buildingLow,
+      '{{MAP_BUILDING_MID}}': palette.buildingMid,
+      '{{MAP_BUILDING_HIGH}}': palette.buildingHigh,
+      '{{MAP_BUILDING_OUTLINE}}': palette.buildingOutline,
       '{{MAP_LABEL}}': palette.label,
       '{{MAP_HALO}}': palette.halo,
     };
@@ -51,10 +69,54 @@ class MapConfig {
       resolvedStyle = resolvedStyle.replaceAll(entry.key, entry.value);
     }
     final styleJson = jsonDecode(resolvedStyle) as Map<String, dynamic>;
+    final layers = styleJson['layers'] as List;
     if (!includeBuildings) {
-      (styleJson['layers'] as List).removeWhere(
+      layers.removeWhere(
         (layer) => layer is Map && layer['id'] == 'explorer-buildings-3d',
       );
+    } else if (navigationMode) {
+      for (final layer in layers) {
+        if (layer is Map<String, dynamic> &&
+            layer['id'] == 'explorer-buildings-3d') {
+          final paint = layer['paint'] as Map<String, dynamic>?;
+          if (paint != null) {
+            paint['fill-extrusion-opacity'] = const [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              13.8,
+              0.0,
+              14.6,
+              0.24,
+              16.0,
+              0.44,
+              17.5,
+              0.52,
+            ];
+            paint['fill-extrusion-height'] = const [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              13.8,
+              0,
+              15.8,
+              [
+                'min',
+                [
+                  '*',
+                  [
+                    'coalesce',
+                    ['to-number', ['get', 'render_height']],
+                    9,
+                  ],
+                  0.7,
+                ],
+                55,
+              ],
+            ];
+          }
+        }
+      }
     }
     return jsonEncode(styleJson);
   }
