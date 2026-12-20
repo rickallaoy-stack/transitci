@@ -1,66 +1,41 @@
-# Transit CI
+# TransitCI
 
-## Description de l'application
+**Application de mobilité urbaine multimodale pour Abidjan (Côte d'Ivoire)** — comparaison d'itinéraires (SOTRA, Gbaka, Woro-Woro, marche à pied), cartographie MapLibre 3D, suivi temps réel Supabase, cache hors-ligne et assistant IA **TransitBot**.
 
-Transit CI est une application mobile de mobilité urbaine conçue pour aider les utilisateurs à comparer, planifier et suivre leurs déplacements dans une ville. Elle combine cartographie, informations transport et navigation guidée pour rendre les trajets plus simples et plus efficaces.
+> **Démo Web en ligne** : [https://transitci.vercel.app](https://transitci.vercel.app)
 
-L’application vise à offrir :
-- une comparaison rapide de plusieurs itinéraires ;
-- une visualisation claire des lignes, arrêts et correspondances ;
-- une navigation pas à pas jusqu’à destination ;
-- une meilleure compréhension des choix de transport au quotidien.
-
-Le projet est développé avec Flutter et s’appuie sur Supabase et des services cartographiques pour alimenter les données et l’expérience utilisateur.
+---
 
 ## Fonctionnalités principales
 
-- Carte interactive et localisation
-- Calcul d’itinéraires multimodaux
-- Trajets comparés selon durée, coût et confort
-- Affichage des arrêts et des lignes
-- Navigation guidée pas à pas
-- Interfaces spécifiques pour passagers et chauffeurs
-- Intégration de données via Supabase
+- **Cartographie MapLibre & 3D** : bâtiments 3D, affichage natif des gares par couches GeoJSON (`SymbolLayer`), badges vectoriels Canvas haute densité (`2x`/`3x`) par mode de transport et 3 ambiances automatiques selon l'heure UTC d'Abidjan (Jour, Crépuscule, Nuit).
+- **Routing multimodal intelligent** : comparaison de trajets selon la durée, le coût et les correspondances (SOTRA, Gbaka, Woro-Woro, marche à pied plafonnée).
+- **Assistant IA (TransitBot)** : guide conversationnel pour planifier un trajet et répondre aux questions sur le réseau (intégré via Google Gemini / proxy sécurisé Supabase).
+- **Espaces Passager & Chauffeur** : navigation guidée pas à pas côté passager, diffusion de position GPS temps réel sécurisée par **Row Level Security (RLS)** côté chauffeur.
+- **Mode Offline-First** : démarrage rapide sur cache local **Hive** avec détection automatique de l'état réseau.
 
-## Plan d’amélioration
+---
 
-### P0 — Fondations et stabilité
-- sécuriser la configuration Android et les clés de production
-- optimiser le chargement des données GTFS
-- réduire les rebuilds des écrans qui affichent la carte
-- améliorer la gestion des erreurs réseau et des services déconnectés
+## Stack technique
 
-### P1 — Expérience utilisateur
-- ajouter historique, favoris et trajets récents
-- améliorer le temps réel sur les prochains passages
-- rendre les messages d’information plus compréhensibles
-- améliorer l’accessibilité et les contrastes visuels
+- **Mobile & Web** : Flutter / Dart
+- **Cartographie & Géolocalisation** : MapLibre GL, GeoJSON, GTFS, Geolocator, Nominatim
+- **Backend & Temps réel** : Supabase (PostgreSQL, Auth, Realtime, Edge Functions, RLS)
+- **Stockage hors-ligne** : Hive, SharedPreferences
+- **IA** : Google Generative AI (Gemini)
+- **Qualité & Déploiement** : GitHub Actions (`flutter analyze` + `flutter test`), Vercel (Web)
 
-### P2 — Fonctionnalités métier
-- notifications d’arrivée ou d’incident
-- vue comparative en tableau ou score global
-- meilleure navigation vocale
-- partage d’itinéraire et export simplifié
-
-### P3 — Qualité et déploiement
-- tests unitaires et de régression
-- CI pour analyse et build automatique
-- surveillance des erreurs en production
-- cache hors ligne et gestion des données locales
+---
 
 ## Démarrage rapide
 
 ```bash
-cd transitci
 flutter pub get
-flutter run
+
+# Lancer avec vos variables Supabase (ou en mode démo)
+flutter run \
+  --dart-define=SUPABASE_URL=https://votre-projet.supabase.co \
+  --dart-define=SUPABASE_PUBLISHABLE_KEY=votre-cle-anon
 ```
 
-## Documentation et références
-
-- [docs/IMPROVEMENT_PLAN.md](docs/IMPROVEMENT_PLAN.md)
-- [SECURITY.md](SECURITY.md)
-
-## Conclusion
-
-Transit CI a pour ambition d’améliorer la mobilité urbaine en rendant l’information de déplacement plus accessible, plus lisible et plus utile au quotidien.
+Pour plus de détails, voir [docs/MAP_GARES.md](docs/MAP_GARES.md), [docs/IMPROVEMENT_PLAN.md](docs/IMPROVEMENT_PLAN.md) et [SECURITY.md](SECURITY.md).

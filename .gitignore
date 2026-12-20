@@ -52,3 +52,14 @@ supabase/.env
 supabase/functions/.env
 
 API/
+.vercel/
+.vercel
+.env*
+
+# Rapport d'audit interne (contient des constats sécurité — ne pas commiter)
+docs/AUDIT_COMPLET.md
+
+# Fichiers temporaires et logs
+.analysis_temp.txt
+*.log
+
