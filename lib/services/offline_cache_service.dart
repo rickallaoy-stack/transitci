@@ -20,6 +20,13 @@ class OfflineCacheService {
 
   static const String boxName = 'transit_offline_v1';
   static const String keySavedAt = 'saved_at';
+  static const String keyLignesSchemaVersion = 'lignes_schema_version';
+
+  /// Version du format JSON mis en cache pour [keyLignes].
+  /// Incrémenter dès que le modèle [Ligne] gagne des champs métier (T1 :
+  /// `famille` et `commune`) afin d'invalider les anciennes entrées Hive et
+  /// forcer un rafraîchissement propre depuis la source.
+  static const int lignesSchemaVersion = 2;
 
   /// Clés publiques des jeux de données mis en cache.
   static const String keyLignes = 'lignes';
@@ -46,6 +53,7 @@ class OfflineCacheService {
     try {
       await Hive.initFlutter();
       _box = await Hive.openBox<String>(boxName);
+      await _invaliderLignesPerimees();
       final raw = _box?.get(keySavedAt);
       if (raw != null) lastSync.value = DateTime.tryParse(raw);
       _ready = true;
@@ -65,6 +73,7 @@ class OfflineCacheService {
     await Hive.close();
     Hive.init(path);
     _box = await Hive.openBox<String>(box);
+    await _invaliderLignesPerimees();
     _ready = true;
   }
 
@@ -78,13 +87,32 @@ class OfflineCacheService {
     if (!offline.value) offline.value = true;
   }
 
+  Future<void> _invaliderLignesPerimees() async {
+    final box = _box;
+    if (box == null) return;
+    final stored = box.get(keyLignesSchemaVersion);
+    if (stored != '$lignesSchemaVersion') {
+      if (box.containsKey(keyLignes)) {
+        await box.delete(keyLignes);
+        debugPrint(
+          '🔄 Cache lignes invalidé (version "$stored" → "$lignesSchemaVersion")',
+        );
+      }
+      await box.put(keyLignesSchemaVersion, '$lignesSchemaVersion');
+    }
+  }
+
   // ── Lignes (modèle applicatif) ──────────────────────────────────
 
   Future<void> saveLignes(List<Ligne> lignes) async {
+    await _box?.put(keyLignesSchemaVersion, '$lignesSchemaVersion');
     await _putJson(keyLignes, lignes.map((l) => l.toJson()).toList());
   }
 
   List<Ligne> readLignes() {
+    if (_box?.get(keyLignesSchemaVersion) != '$lignesSchemaVersion') {
+      return const <Ligne>[];
+    }
     final out = <Ligne>[];
     for (final row in readRows(keyLignes)) {
       try {

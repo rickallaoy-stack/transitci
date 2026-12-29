@@ -40,7 +40,24 @@ class ArretAvecIndex {
   const ArretAvecIndex({required this.arret, required this.index});
 }
 
+/// Famille métier d'un taxi partagé (woro-woro / warren).
+///
+/// - [communautaire] : 4 places, arrêtable partout sur la ligne, limité à une
+///   commune (couleur propre à la commune).
+/// - [gare] : 6 places, charge en gare et dessert des arrêts fixes, non limité
+///   à une commune ([Ligne.commune] est alors toujours `null`).
+/// - [inconnue] : famille non établie avec certitude (ex. lignes Supabase avant
+///   migration T3, lignes non woro-woro ou `Woro-woro Banalisé` tant que non
+///   confirmé terrain).
+enum FamilleTaxiPartage { communautaire, gare, inconnue }
+
 class Ligne {
+  /// Table `cleCommuneNormalisee -> couleurHex` (ex. `'port-bouet': '#...'`).
+  ///
+  /// Volontairement vide : les couleurs réelles de chaque commune d'Abidjan
+  /// seront renseignées depuis le terrain (aucune couleur inventée).
+  static const Map<String, String> communeCouleurs = <String, String>{};
+
   final String id;
   final String nom;
   final TransportType type;
@@ -50,6 +67,8 @@ class Ligne {
   final int prix;
   final String couleurVehicule;
   final String conseil;
+  final FamilleTaxiPartage famille;
+  final String? commune;
 
   const Ligne({
     required this.id,
@@ -61,10 +80,77 @@ class Ligne {
     required this.prix,
     required this.couleurVehicule,
     this.conseil = 'Demandez au chauffeur si il dessert votre arrêt.',
-  });
+    this.famille = FamilleTaxiPartage.inconnue,
+    String? commune,
+  }) : commune = famille == FamilleTaxiPartage.gare ? null : commune;
+
+  /// Capacité déduite de [famille] (jamais stockée dans `toJson`/`fromJson`) :
+  /// 4 places pour un communautaire, 6 pour un taxi de gare, `null` si inconnue.
+  int? get places => switch (famille) {
+    FamilleTaxiPartage.communautaire => 4,
+    FamilleTaxiPartage.gare => 6,
+    FamilleTaxiPartage.inconnue => null,
+  };
+
+  /// Normalise un nom de commune pour servir de clé stable dans [communeCouleurs]
+  /// (minuscules, sans accents, tirets/espaces/apostrophes unifiés).
+  /// L'affichage utilisateur conserve toujours [commune] tel quel.
+  static String normaliserCleCommune(String commune) {
+    var s = commune.trim().toLowerCase();
+    const accents = <String, String>{
+      'à': 'a',
+      'á': 'a',
+      'â': 'a',
+      'ä': 'a',
+      'ã': 'a',
+      'ç': 'c',
+      'é': 'e',
+      'è': 'e',
+      'ê': 'e',
+      'ë': 'e',
+      'î': 'i',
+      'ï': 'i',
+      'ì': 'i',
+      'í': 'i',
+      'ô': 'o',
+      'ö': 'o',
+      'ò': 'o',
+      'ó': 'o',
+      'õ': 'o',
+      'ù': 'u',
+      'û': 'u',
+      'ü': 'u',
+      'ú': 'u',
+      'ÿ': 'y',
+      'œ': 'oe',
+      'æ': 'ae',
+    };
+    final buf = StringBuffer();
+    for (final rune in s.runes) {
+      final ch = String.fromCharCode(rune);
+      buf.write(accents[ch] ?? ch);
+    }
+    s = buf.toString();
+    s = s.replaceAll(RegExp(r"[\s\-_'’]+"), '-');
+    return s.replaceAll(RegExp(r'^-+|-+$'), '');
+  }
+
+  /// Recherche la couleur hex associée à [commune] dans [table] (par défaut
+  /// [communeCouleurs]) en utilisant la clé normalisée.
+  static String? couleurHexPourCommune(
+    String? commune, {
+    Map<String, String>? table,
+  }) {
+    if (commune == null || commune.trim().isEmpty) return null;
+    final key = normaliserCleCommune(commune);
+    if (key.isEmpty) return null;
+    return (table ?? communeCouleurs)[key];
+  }
 
   factory Ligne.fromJson(Map<String, dynamic> json) {
     final typeString = json['type']?.toString() ?? '';
+    final famille = _familleFromString(json['famille']?.toString());
+    final rawCommune = json['commune']?.toString().trim();
     return Ligne(
       id: json['id']?.toString() ?? '',
       nom: json['nom']?.toString() ?? '',
@@ -80,6 +166,8 @@ class Ligne {
           : int.tryParse(json['prix']?.toString() ?? '') ?? 0,
       couleurVehicule: json['couleur_vehicule']?.toString() ?? '0xFFFF6B00',
       conseil: json['conseil']?.toString() ?? 'Demandez au chauffeur si il dessert votre arrêt.',
+      famille: famille,
+      commune: (rawCommune == null || rawCommune.isEmpty) ? null : rawCommune,
     );
   }
 
@@ -93,7 +181,17 @@ class Ligne {
         'prix': prix,
         'couleur_vehicule': couleurVehicule,
         'conseil': conseil,
+        'famille': famille.name,
+        'commune': commune,
       };
+
+  static FamilleTaxiPartage _familleFromString(String? raw) {
+    if (raw == null || raw.isEmpty) return FamilleTaxiPartage.inconnue;
+    return FamilleTaxiPartage.values.firstWhere(
+      (f) => f.name == raw,
+      orElse: () => FamilleTaxiPartage.inconnue,
+    );
+  }
 
   /// Séquence ORDONNÉE et dans le sens réel de circulation de la ligne.
   /// Ne jamais mélanger deux directions dans une même instance de Ligne —

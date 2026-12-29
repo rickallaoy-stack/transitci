@@ -191,4 +191,20 @@ void main() {
     expect(searchOpened, isTrue);
     expect(find.text('Lieux populaires'), findsOneWidget);
   });
+
+  testWidgets(
+      'redimensionner le viewport ne déclenche pas setState during build',
+      (tester) async {
+    await pumpPanel(tester, size: const Size(400, 800));
+    await tester.tap(find.byKey(const ValueKey('home-panel-toggle')));
+    await tester.pumpAndSettle();
+
+    // Simule un changement de taille (clavier / rotation) qui notifie le
+    // DraggableScrollableController pendant la phase de layout.
+    tester.view.physicalSize = const Size(400, 520);
+    await tester.pump();
+    await tester.pumpAndSettle();
+
+    expect(tester.takeException(), isNull);
+  });
 }

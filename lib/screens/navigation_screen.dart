@@ -378,6 +378,8 @@ class _NavigationScreenState extends State<NavigationScreen>
     });
     final controller = _mapController;
     if (controller != null) {
+      _styleLoaded = false;
+      _garesLayer = null;
       await controller.setStyle(mapStyle);
     }
   }
@@ -1257,6 +1259,7 @@ Future<void> _placerMarqueurs() async {
               if (mounted) setState(() {});
             },
             onStyleLoadedCallback: () async {
+              final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
               try {
                 await _annotationManager?.addColoredCircleImage('circle_orange', const Color(0xFFFF6B2B), 36);
                 await _annotationManager?.addColoredCircleImage('circle_green',  const Color(0xFF4CAF50), 36);
@@ -1278,14 +1281,23 @@ Future<void> _placerMarqueurs() async {
                 await _annotationManager?.addPinImage('pin_destination', const Color(0xFFFF6B2B));
                 await _annotationManager?.addExplorerAvatarImage('explorer_avatar');
 
-                // Couche native des gares du réseau (pastilles + libellés)
+                // Couche native des gares du réseau (badges Canvas + libellés)
                 if (mounted && _mapController != null) {
                   await _mapController!.setSymbolIconAllowOverlap(true);
                   await _mapController!.setSymbolIconIgnorePlacement(true);
                   await _mapController!.setSymbolTextAllowOverlap(true);
-                  _garesLayer = GaresMapLayer(_mapController!, isNight: _isNight);
-                  await _garesLayer!.install();
+                  final layer = GaresMapLayer(
+                    _mapController!,
+                    annotationManager: _annotationManager,
+                    ambience: _resolvedAmbience,
+                    graphicsQuality: _graphicsQuality,
+                    devicePixelRatio: devicePixelRatio,
+                  );
+                  _garesLayer = layer;
+                  await layer.install();
+                  if (!mounted || _isDisposed || _garesLayer != layer) return;
                   await _chargerGaresSurCarte();
+                  if (!mounted || _isDisposed || _garesLayer != layer) return;
                 }
               } catch (e) {
                 debugPrint('⚠️ onStyleLoadedCallback erreur: $e');

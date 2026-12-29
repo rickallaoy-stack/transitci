@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart';
 import 'package:geolocator/geolocator.dart';
 
 /// Service GPS centralisé : gestion des permissions et d'un flux de positions.
@@ -44,8 +45,7 @@ class GpsService {
     await stopPositionStream();
 
     _positionSub = Geolocator.getPositionStream(locationSettings: settings).listen(onData, onError: (e) {
-      // ignore: avoid_print
-      print('GpsService stream error: $e');
+      debugPrint('GpsService stream error: $e');
     });
 
     return _positionSub!;

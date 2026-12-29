@@ -6,62 +6,91 @@ import 'package:maplibre_gl/maplibre_gl.dart';
 
 import '../models/gare.dart';
 import '../services/cluster_service.dart';
+import '../services/crowdsourcing_service.dart';
+import 'map_annotation_manager.dart';
+import 'theme/explorer_theme.dart';
 
-/// Affiche les gares sur la carte d'accueil.
+/// Affiche les gares et arrêts communautaires sur la carte via **une seule**
+/// source GeoJSON (`gares_source`) et quatre `SymbolLayer` natifs, empilés
+/// de bas en haut pour le placement inverse de MapLibre :
+/// - `gares_label` : noms des arrêts ordinaires (zoom ≥ 14.5) ;
+/// - `gares_terminus_label` : noms des terminus/hubs (zoom ≥ 13.0) ;
+/// - `gares_badges` : badges des arrêts standards et communautaires (`icon`) ;
+/// - `gares_terminus` : badges agrandis (double anneau + socle) des terminus.
 ///
-/// Tout passe par **une seule** source GeoJSON et quatre couches natives
-/// (halo, pastille, anneau de terminus, libellés). Mettre à jour la carte
-/// revient donc à un unique `setGeoJsonSource`, au lieu d'ajouter puis de
-/// supprimer des centaines de `Symbol` à chaque déplacement — c'est ce qui
-/// rendait la carte lourde et provoquait le crash au rafraîchissement.
-///
-/// Les libellés sont dessinés par MapLibre : il gère lui-même les collisions,
-/// donc les noms restent lisibles sans surcharger la carte.
+/// Gestion des collisions : MapLibre résout les collisions de la couche haute
+/// vers la couche basse (`gares_terminus` → `gares_badges` → libellés) avec
+/// `AllowOverlap: false`, donc les terminus gagnent toujours, aucun badge ne
+/// disparaît sous son propre libellé à zoom 17 et les zones denses restent nettes.
 class GaresMapLayer {
-  GaresMapLayer(this.controller, {required bool isNight}) : _isNight = isNight;
+  GaresMapLayer(
+    this.controller, {
+    MapAnnotationManager? annotationManager,
+    ExplorerAmbience? ambience,
+    bool isNight = false,
+    ExplorerGraphicsQuality graphicsQuality = ExplorerGraphicsQuality.auto,
+    double devicePixelRatio = 2.0,
+  }) : _annotationManager = annotationManager ?? MapAnnotationManager(controller),
+       _ambience = ambience ?? (isNight ? ExplorerAmbience.night : ExplorerAmbience.day),
+       _graphicsQuality = graphicsQuality,
+       _pixelRatio = MapAnnotationManager.badgePixelRatioFor(devicePixelRatio);
 
   static const String sourceId = 'gares_source';
-  static const String circleLayerId = 'gares_cercle';
+  static const String badgeLayerId = 'gares_badges';
+  static const String terminusLayerId = 'gares_terminus';
+  static const String terminusLabelLayerId = 'gares_terminus_label';
   static const String labelLayerId = 'gares_label';
-  static const String _haloLayerId = 'gares_halo';
-  static const String _terminusLayerId = 'gares_terminus';
 
-  static const List<String> _hitLayerIds = [circleLayerId, labelLayerId];
-
-  /// Zooms sous lesquels les libellés ne sont pas affichés : à l'échelle de la
-  /// ville ils se chevaucheraient, les pastilles suffisent.
-  static const double _zoomLibelles = 12.5;
-
-  /// Couleur de chaque type de transport, partagée par les couches MapLibre.
-  static const List<Object> _couleurParType = [
-    'match',
-    ['get', 'type'],
-    'woroWoro',
-    '#FF6B2B',
-    'gbaka',
-    '#00C896',
-    'sotra',
-    '#2196F3',
-    'yango',
-    '#FFCC00',
-    '#9E9E9E',
+  /// Couches interrogées par [hitTest] par ordre de priorité tactile.
+  static const List<String> hitLayerIds = [
+    terminusLayerId,
+    badgeLayerId,
+    terminusLabelLayerId,
+    labelLayerId,
   ];
 
+  /// Zooms d'apparition des libellés : terminus dès 13.0, autres arrêts à 14.5
+  /// afin de garder la carte totalement épurée à l'échelle de la ville (zoom 11).
+  static const double _zoomLibellesTerminus = 13.0;
+  static const double _zoomLibellesArrets = 14.5;
+
   final MapLibreMapController controller;
-  final bool _isNight;
+  final MapAnnotationManager _annotationManager;
+  final ExplorerAmbience _ambience;
+  final ExplorerGraphicsQuality _graphicsQuality;
+  final int _pixelRatio;
+
+  GareBadgeRegistrationStats? _lastRegistrationStats;
+  GareBadgeRegistrationStats? get lastRegistrationStats =>
+      _lastRegistrationStats;
+
+  bool get _economical =>
+      _graphicsQuality == ExplorerGraphicsQuality.economical;
 
   bool _installed = false;
   bool _updating = false;
   List<ArretClusterItem> _derniereListe = const [];
+  List<ArretSignale> _derniersArretsSignales = const [];
   bool _sale = false;
   String _signatureEnvoyee = '';
 
-  /// Crée la source et les couches. À appeler après chaque chargement de style
-  /// (MapLibre supprime les couches personnalisées quand le style change).
+  /// Enregistre les sprites de badges au Canvas une seule fois puis crée la
+  /// source et les 4 couches `SymbolLayer`. À appeler dans `_onStyleLoaded`
+  /// (ne jamais appeler `removeLayer` pendant un changement de style).
   Future<void> install() async {
     _installed = false;
     _sale = false;
     _signatureEnvoyee = '';
+
+    try {
+      _lastRegistrationStats = await _annotationManager.registerGareBadges(
+        ambience: _ambience,
+        economical: _economical,
+        pixelRatio: _pixelRatio,
+      );
+    } catch (e) {
+      debugPrint('⚠️ GaresMapLayer: enregistrement des badges échoué ($e)');
+    }
 
     try {
       await controller.addGeoJsonSource(sourceId, _collectionVide());
@@ -71,8 +100,7 @@ class GaresMapLayer {
     }
 
     // Certaines plateformes rappellent `onStyleLoaded` deux fois : on ne
-    // recrée que les couches réellement absentes, sinon `addCircleLayer`
-    // lèverait une exception et plus aucune mise à jour ne passerait.
+    // recrée que les couches réellement absentes.
     Set<String> couchesExistantes = <String>{};
     try {
       couchesExistantes = (await controller.getLayerIds())
@@ -80,98 +108,13 @@ class GaresMapLayer {
           .toSet();
     } catch (_) {}
 
-    if (!couchesExistantes.contains(_haloLayerId)) {
-      await _ajouterCouche(
-        _haloLayerId,
-        () => controller.addCircleLayer(
-          sourceId,
-          _haloLayerId,
-          const CircleLayerProperties(
-            circleColor: _couleurParType,
-            circleOpacity: 0.16,
-            circleBlur: 0.55,
-            circleRadius: [
-              'interpolate',
-              ['linear'],
-              ['zoom'],
-              10,
-              8,
-              13,
-              13,
-              16,
-              20,
-              18,
-              28,
-            ],
-          ),
-        ),
-      );
-    }
+    final invPr = 1.0 / _pixelRatio;
+    final palette = ExplorerTheme.paletteFor(_ambience);
 
-    if (!couchesExistantes.contains(circleLayerId)) {
-      await _ajouterCouche(
-        circleLayerId,
-        () => controller.addCircleLayer(
-          sourceId,
-          circleLayerId,
-          CircleLayerProperties(
-            circleColor: _couleurParType,
-            circleRadius: const [
-              'interpolate',
-              ['linear'],
-              ['zoom'],
-              10,
-              3,
-              12,
-              4,
-              14,
-              6,
-              16,
-              8,
-              18,
-              11,
-            ],
-            circleStrokeColor: _isNight ? '#101820' : '#FFFFFF',
-            circleStrokeWidth: 1.4,
-            circleStrokeOpacity: 0.95,
-            circleSortKey: 1,
-          ),
-        ),
-      );
-    }
-
-    if (!couchesExistantes.contains(_terminusLayerId)) {
-      await _ajouterCouche(
-        _terminusLayerId,
-        () => controller.addCircleLayer(
-          sourceId,
-          _terminusLayerId,
-          const CircleLayerProperties(
-            circleColor: 'rgba(0,0,0,0)',
-            circleRadius: [
-              'interpolate',
-              ['linear'],
-              ['zoom'],
-              10,
-              6,
-              14,
-              10,
-              18,
-              16,
-            ],
-            circleStrokeColor: _couleurParType,
-            circleStrokeWidth: 2,
-            circleStrokeOpacity: 0.85,
-          ),
-          filter: const [
-            '==',
-            ['get', 'terminus'],
-            1,
-          ],
-        ),
-      );
-    }
-
+    // Ordre des couches (bas → haut) crucial pour MapLibre qui résout les
+    // collisions de haut en bas : les libellés sont ajoutés EN DESSOUS des
+    // badges afin qu'un nom ne masque jamais un badge à zoom élevé (zoom 17),
+    // et `gares_terminus` est tout en haut pour rester prioritaire.
     if (!couchesExistantes.contains(labelLayerId)) {
       await _ajouterCouche(
         labelLayerId,
@@ -185,18 +128,18 @@ class GaresMapLayer {
               'interpolate',
               ['linear'],
               ['zoom'],
-              12.5,
-              10,
-              15,
+              14.5,
+              10.5,
+              16.5,
               12,
-              18,
-              14,
+              18.5,
+              13.5,
             ],
-            textColor: _isNight ? '#F4F7FA' : '#0B1016',
-            textHaloColor: _isNight ? '#0B1016' : '#FFFFFF',
-            textHaloWidth: 1.8,
+            textColor: palette.label,
+            textHaloColor: palette.halo,
+            textHaloWidth: _economical ? 1.4 : 1.8,
             textAnchor: 'top',
-            textOffset: const [0, 0.75],
+            textOffset: const [0, 1.75],
             textMaxWidth: 8,
             textLineHeight: 1.1,
             textPadding: 2,
@@ -204,15 +147,144 @@ class GaresMapLayer {
             textAllowOverlap: false,
             textIgnorePlacement: false,
           ),
-          minzoom: _zoomLibelles,
+          minzoom: _zoomLibellesArrets,
+          filter: const [
+            '!=',
+            ['get', 'terminus'],
+            1,
+          ],
+        ),
+      );
+    }
+
+    if (!couchesExistantes.contains(terminusLabelLayerId)) {
+      await _ajouterCouche(
+        terminusLabelLayerId,
+        () => controller.addSymbolLayer(
+          sourceId,
+          terminusLabelLayerId,
+          SymbolLayerProperties(
+            textField: const ['get', 'nom'],
+            textFont: const ['Open Sans Regular'],
+            textSize: const [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              13.0,
+              11,
+              15.5,
+              13,
+              18.0,
+              15,
+            ],
+            textColor: palette.label,
+            textHaloColor: palette.halo,
+            textHaloWidth: _economical ? 1.5 : 2.0,
+            textAnchor: 'top',
+            textOffset: const [0, 2.1],
+            textMaxWidth: 9,
+            textLineHeight: 1.1,
+            textPadding: 3,
+            textOptional: true,
+            textAllowOverlap: false,
+            textIgnorePlacement: false,
+            symbolSortKey: 10,
+          ),
+          minzoom: _zoomLibellesTerminus,
+          filter: const [
+            '==',
+            ['get', 'terminus'],
+            1,
+          ],
+        ),
+      );
+    }
+
+    if (!couchesExistantes.contains(badgeLayerId)) {
+      await _ajouterCouche(
+        badgeLayerId,
+        () => controller.addSymbolLayer(
+          sourceId,
+          badgeLayerId,
+          SymbolLayerProperties(
+            iconImage: const ['get', 'icon'],
+            iconSize: [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              10,
+              0.52 * invPr,
+              11,
+              0.62 * invPr,
+              14,
+              0.96 * invPr,
+              17,
+              1.22 * invPr,
+              19,
+              1.34 * invPr,
+            ],
+            iconAnchor: 'center',
+            iconAllowOverlap: false,
+            iconIgnorePlacement: false,
+            iconPadding: 2,
+            symbolSortKey: const [
+              'case',
+              ['==', ['get', 'community'], 1],
+              5,
+              1,
+            ],
+          ),
+          filter: const [
+            '!=',
+            ['get', 'terminus'],
+            1,
+          ],
+        ),
+      );
+    }
+
+    if (!couchesExistantes.contains(terminusLayerId)) {
+      await _ajouterCouche(
+        terminusLayerId,
+        () => controller.addSymbolLayer(
+          sourceId,
+          terminusLayerId,
+          SymbolLayerProperties(
+            iconImage: const ['get', 'icon'],
+            iconSize: [
+              'interpolate',
+              ['linear'],
+              ['zoom'],
+              10,
+              0.58 * invPr,
+              11,
+              0.68 * invPr,
+              14,
+              1.00 * invPr,
+              17,
+              1.24 * invPr,
+              19,
+              1.34 * invPr,
+            ],
+            iconAnchor: 'center',
+            iconAllowOverlap: false,
+            iconIgnorePlacement: false,
+            iconPadding: 1,
+            symbolSortKey: 10,
+          ),
+          filter: const [
+            '==',
+            ['get', 'terminus'],
+            1,
+          ],
         ),
       );
     }
 
     _installed = true;
 
-    if (_derniereListe.isNotEmpty) {
-      await _appliquer(_derniereListe);
+    if (_derniereListe.isNotEmpty || _derniersArretsSignales.isNotEmpty) {
+      await _appliquer(_derniereListe, _derniersArretsSignales);
     }
   }
 
@@ -224,7 +296,7 @@ class GaresMapLayer {
     }
   }
 
-  /// Remplace le contenu de la source par [items] (une seule opération native).
+  /// Remplace les gares réseau de la source (une seule opération native).
   Future<void> update(List<ArretClusterItem> items) async {
     _derniereListe = items;
     if (!_installed) {
@@ -235,27 +307,50 @@ class GaresMapLayer {
       _sale = true;
       return;
     }
-    await _appliquer(items);
+    await _appliquer(_derniereListe, _derniersArretsSignales);
   }
 
-  Future<void> _appliquer(List<ArretClusterItem> items) async {
+  /// Met à jour les arrêts signalés par la communauté dans la même source GeoJSON.
+  Future<void> updateArretsSignales(List<ArretSignale> arrets) async {
+    _derniersArretsSignales = arrets;
+    if (!_installed) {
+      _sale = true;
+      return;
+    }
+    if (_updating) {
+      _sale = true;
+      return;
+    }
+    await _appliquer(_derniereListe, _derniersArretsSignales);
+  }
+
+  Future<void> _appliquer(
+    List<ArretClusterItem> items,
+    List<ArretSignale> arretsSignales,
+  ) async {
     _updating = true;
     try {
       var courant = items;
+      var courantSignales = arretsSignales;
       while (true) {
         _sale = false;
         // Inutile de renvoyer la même sélection : un simple déplacement de
         // caméra dans la même zone ne doit pas coûter un transfert natif.
-        final signature = _signature(courant);
+        final signature = _signature(courant, courantSignales);
         if (signature != _signatureEnvoyee) {
           await controller.setGeoJsonSource(
             sourceId,
-            construireGeoJson(courant),
+            construireGeoJson(courant, arretsSignales: courantSignales),
           );
           _signatureEnvoyee = signature;
         }
-        if (!_sale || identical(courant, _derniereListe)) break;
+        if (!_sale ||
+            (identical(courant, _derniereListe) &&
+                identical(courantSignales, _derniersArretsSignales))) {
+          break;
+        }
         courant = _derniereListe;
+        courantSignales = _derniersArretsSignales;
       }
     } catch (e) {
       debugPrint('⚠️ GaresMapLayer.update erreur: $e');
@@ -264,13 +359,27 @@ class GaresMapLayer {
     }
   }
 
-  static String _signature(List<ArretClusterItem> items) => items
-      .map(
-        (e) =>
-            '${e.id}\u0001${e.nom}\u0001${e.type.name}\u0001'
-            '${e.prix}\u0001${e.ligneNom}\u0001${e.estTerminus ? 1 : 0}',
-      )
-      .join('\u0002');
+  static String _signature(
+    List<ArretClusterItem> items,
+    List<ArretSignale> arretsSignales,
+  ) {
+    final garesSig = items
+        .map(
+          (e) =>
+              '${e.id}\u0001${e.nom}\u0001${e.type.name}\u0001'
+              '${e.prix}\u0001${e.ligneNom}\u0001${e.estTerminus ? 1 : 0}',
+        )
+        .join('\u0002');
+    final commSig = arretsSignales
+        .map(
+          (a) =>
+              '${a.id ?? ''}\u0001${a.nom}\u0001${a.typeTransport.name}\u0001'
+              '${a.statut}\u0001${a.latitude.toStringAsFixed(4)}\u0001'
+              '${a.longitude.toStringAsFixed(4)}',
+        )
+        .join('\u0002');
+    return '$garesSig\u0003$commSig';
+  }
 
   /// Retrouve la gare la plus proche du point touché, pour ouvrir sa fiche.
   Future<ArretClusterItem?> hitTest(math.Point<double> point) async {
@@ -278,14 +387,14 @@ class GaresMapLayer {
 
     List features = const [];
     try {
-      // Une zone de 22 px rend les pastilles faciles à toucher.
+      // Une zone de 22 px rend les badges faciles à toucher.
       final rect = Rect.fromCircle(
         center: Offset(point.x, point.y),
         radius: 22,
       );
       features = await controller.queryRenderedFeaturesInRect(
         rect,
-        _hitLayerIds,
+        hitLayerIds,
         null,
       );
     } catch (e) {
@@ -293,7 +402,7 @@ class GaresMapLayer {
       try {
         features = await controller.queryRenderedFeatures(
           point,
-          _hitLayerIds,
+          hitLayerIds,
           null,
         );
       } catch (e2) {
@@ -343,22 +452,34 @@ class GaresMapLayer {
     'features': const <Map<String, dynamic>>[],
   };
 
-  /// Convertit les gares en `FeatureCollection` GeoJSON.
+  /// Convertit les gares (et les arrêts communautaires éventuels) en
+  /// `FeatureCollection` GeoJSON.
   ///
-  /// Fonction pure (testable) : un point par gare, les propriétés portent le
-  /// nom, le type, les lignes desservies, le tarif et le statut de terminus.
-  static Map<String, dynamic> construireGeoJson(List<ArretClusterItem> items) {
+  /// Fonction pure (testable) : la propriété `type` reste une chaîne libre et
+  /// la propriété `icon` sélectionne directement le sprite Canvas via
+  /// `MapAnnotationManager.badgeImageIdForMode`.
+  static Map<String, dynamic> construireGeoJson(
+    List<ArretClusterItem> items, {
+    List<ArretSignale> arretsSignales = const [],
+  }) {
     final features = <Map<String, dynamic>>[];
     for (final item in items) {
+      final mode = item.type.name;
       features.add(<String, dynamic>{
         'type': 'Feature',
         'id': item.id,
         'properties': <String, dynamic>{
           'nom': item.nom,
-          'type': item.type.name,
+          'type': mode,
           'ligne': item.ligneNom,
           'prix': item.prix,
           'terminus': item.estTerminus ? 1 : 0,
+          'community': 0,
+          'statut': '',
+          'icon': MapAnnotationManager.badgeImageIdForMode(
+            mode,
+            isTerminus: item.estTerminus,
+          ),
         },
         'geometry': <String, dynamic>{
           'type': 'Point',
@@ -369,6 +490,41 @@ class GaresMapLayer {
         },
       });
     }
+
+    for (var i = 0; i < arretsSignales.length; i++) {
+      final arret = arretsSignales[i];
+      if (!arret.latitude.isFinite ||
+          !arret.longitude.isFinite ||
+          (arret.latitude == 0 && arret.longitude == 0)) {
+        continue;
+      }
+      final mode = arret.typeTransport.name;
+      final isValide = arret.statut == 'valide';
+      features.add(<String, dynamic>{
+        'type': 'Feature',
+        'id': 'community-${arret.id ?? i}',
+        'properties': <String, dynamic>{
+          'nom': arret.nom,
+          'type': mode,
+          'ligne': isValide
+              ? 'Arrêt vérifié par la communauté'
+              : 'Arrêt signalé (en attente)',
+          'prix': 0,
+          'terminus': 0,
+          'community': 1,
+          'statut': arret.statut,
+          'icon': MapAnnotationManager.badgeImageIdForMode(
+            mode,
+            communityStatus: arret.statut,
+          ),
+        },
+        'geometry': <String, dynamic>{
+          'type': 'Point',
+          'coordinates': <double>[arret.longitude, arret.latitude],
+        },
+      });
+    }
+
     return <String, dynamic>{'type': 'FeatureCollection', 'features': features};
   }
 }

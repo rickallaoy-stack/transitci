@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:flutter/foundation.dart' show kReleaseMode;
 import 'package:flutter/material.dart';
 import 'package:supabase_flutter/supabase_flutter.dart';
 
@@ -14,10 +15,16 @@ import 'screens/chauffeur/login_screen.dart';
 import 'screens/chauffeur/register_screen.dart';
 import 'screens/home_screen.dart';
 import 'screens/passager/map_screen.dart';
+import 'screens/settings_screen.dart';
 import 'screens/demo_screen.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+
+  // Neutralise les logs debugPrint en build release (Android/iOS/Web).
+  if (kReleaseMode) {
+    debugPrint = (String? message, {int? wrapWidth}) {};
+  }
 
   debugPrint('🚀 App démarrage...');
   debugPrint('Supabase URL: ${SupabaseConfig.url}');
@@ -78,6 +85,7 @@ class TransitCIApp extends StatelessWidget {
         '/chauffeur': (context) =>
             const ChauffeurTheme(child: ChauffeurNavigation()),
         '/assistant': (context) => const AssistantScreen(),
+        '/settings': (context) => const SettingsScreen(),
         '/demo': (context) => const DemoScreen(),
       },
       onUnknownRoute: (settings) => MaterialPageRoute(

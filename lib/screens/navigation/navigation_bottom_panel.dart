@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_theme.dart';
@@ -82,10 +83,32 @@ class _NavigationBottomPanelState extends State<NavigationBottomPanel> {
     _controller.addListener(_surTaillePanel);
   }
 
+  bool _lastExpanded = false;
+  bool _panelRebuildScheduled = false;
+
   void _surTaillePanel() {
-    // Met à jour la flèche et le libellé d'accessibilité quand le panneau est
-    // déplacé au doigt, pas seulement au tap.
-    if (mounted) setState(() {});
+    // Met à jour la flèche et le libellé d'accessibilité quand le panneau
+    // franchit le seuil replié/déplié, sans jamais appeler setState pendant
+    // build/layout.
+    if (!mounted) return;
+    final nextExpanded = _isExpanded;
+    if (nextExpanded == _lastExpanded) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      if (_panelRebuildScheduled) return;
+      _panelRebuildScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _panelRebuildScheduled = false;
+        if (!mounted) return;
+        final currentExpanded = _isExpanded;
+        if (currentExpanded != _lastExpanded) {
+          setState(() => _lastExpanded = currentExpanded);
+        }
+      });
+      return;
+    }
+    setState(() => _lastExpanded = nextExpanded);
   }
 
   @override
@@ -129,6 +152,7 @@ class _NavigationBottomPanelState extends State<NavigationBottomPanel> {
   Widget build(BuildContext context) {
     final screenHeight = MediaQuery.sizeOf(context).height;
     final maxSize = NavigationBottomPanel.maxSizeFor(screenHeight);
+    _lastExpanded = _isExpanded;
 
     return DraggableScrollableSheet(
       controller: _controller,

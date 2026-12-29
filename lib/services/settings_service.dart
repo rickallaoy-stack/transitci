@@ -13,6 +13,10 @@ class SettingsService {
   static final ValueNotifier<ExplorerAmbienceMode> ambienceModeNotifier =
       ValueNotifier<ExplorerAmbienceMode>(ExplorerAmbienceMode.auto);
 
+  /// Source de vérité unique pour la qualité graphique (Élevée / Auto / Économe).
+  static final ValueNotifier<ExplorerGraphicsQuality> graphicsQualityNotifier =
+      ValueNotifier<ExplorerGraphicsQuality>(ExplorerGraphicsQuality.auto);
+
   static Future<ExplorerAmbienceMode> getAmbienceMode() async {
     final prefs = await SharedPreferences.getInstance();
     final stored = prefs.getString(_keyAmbienceMode);
@@ -63,10 +67,12 @@ class SettingsService {
   static Future<ExplorerGraphicsQuality> getExplorerGraphicsQuality() async {
     final prefs = await SharedPreferences.getInstance();
     final value = prefs.getString(_keyExplorerGraphicsQuality);
-    return ExplorerGraphicsQuality.values.firstWhere(
+    final parsed = ExplorerGraphicsQuality.values.firstWhere(
       (quality) => quality.name == value,
       orElse: () => ExplorerGraphicsQuality.auto,
     );
+    graphicsQualityNotifier.value = parsed;
+    return parsed;
   }
 
   static Future<void> setExplorerGraphicsQuality(
@@ -74,5 +80,6 @@ class SettingsService {
   ) async {
     final prefs = await SharedPreferences.getInstance();
     await prefs.setString(_keyExplorerGraphicsQuality, quality.name);
+    graphicsQualityNotifier.value = quality;
   }
 }

@@ -1,9 +1,11 @@
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:transit_ci/core/gares_map_layer.dart';
+import 'package:transit_ci/core/map_annotation_manager.dart';
 import 'package:transit_ci/models/gare.dart';
 import 'package:transit_ci/models/ligne.dart';
 import 'package:transit_ci/services/cluster_service.dart';
+import 'package:transit_ci/services/crowdsourcing_service.dart';
 
 void main() {
   group('ClusterService.construireItems', () {
@@ -60,8 +62,24 @@ void main() {
     });
   });
 
+  group('GaresMapLayer.hitLayerIds', () {
+    test('inclut toutes les nouvelles couches SymbolLayer dans l\'ordre de priorité', () {
+      expect(
+        GaresMapLayer.hitLayerIds,
+        equals([
+          GaresMapLayer.terminusLayerId,
+          GaresMapLayer.badgeLayerId,
+          GaresMapLayer.terminusLabelLayerId,
+          GaresMapLayer.labelLayerId,
+        ]),
+      );
+      expect(GaresMapLayer.hitLayerIds, isNot(contains('gares_cercle')));
+      expect(GaresMapLayer.hitLayerIds, isNot(contains('gares_halo')));
+    });
+  });
+
   group('GaresMapLayer.construireGeoJson', () {
-    test('produit une FeatureCollection avec coordonnées [lon, lat]', () {
+    test('produit une FeatureCollection avec coordonnées [lon, lat] et propriété icon', () {
       final item = ArretClusterItem(
         position: const LatLng(5.35, -4.01),
         nom: 'Gare Test',
@@ -89,10 +107,13 @@ void main() {
         'ligne': 'Ligne 1',
         'prix': 250,
         'terminus': 1,
+        'community': 0,
+        'statut': '',
+        'icon': 'badge_sotra_terminus',
       });
     });
 
-    test('marque les arrêts non terminus avec terminus: 0', () {
+    test('marque les arrêts non terminus avec terminus: 0 et badge standard', () {
       final item = ArretClusterItem(
         position: const LatLng(5.35, -4.01),
         nom: 'Arrêt',
@@ -106,6 +127,69 @@ void main() {
               as Map;
 
       expect(feature['properties']['terminus'], 0);
+      expect(feature['properties']['icon'], 'badge_gbaka');
+    });
+
+    test('utilise le badge neutre pour un mode absent de la table (yango)', () {
+      final item = ArretClusterItem(
+        position: const LatLng(5.34, -4.02),
+        nom: 'Point Yango',
+        type: TransportType.yango,
+        ligneNom: '',
+        prix: 500,
+      );
+
+      final feature =
+          (GaresMapLayer.construireGeoJson([item])['features'] as List).single
+              as Map;
+
+      expect(feature['properties']['type'], 'yango');
+      expect(feature['properties']['icon'], 'badge_neutral');
+    });
+
+    test('ajoute les arrêts communautaires vérifiés et en attente avec leurs badges dédiés', () {
+      final geojson = GaresMapLayer.construireGeoJson(
+        const [],
+        arretsSignales: const [
+          ArretSignale(
+            id: 'c1',
+            nom: 'Carrefour Vérifié',
+            latitude: 5.355,
+            longitude: -4.015,
+            typeTransport: TransportType.woroWoro,
+            statut: 'valide',
+          ),
+          ArretSignale(
+            id: 'c2',
+            nom: 'Arrêt En Attente',
+            latitude: 5.356,
+            longitude: -4.016,
+            typeTransport: TransportType.gbaka,
+            statut: 'en_attente',
+          ),
+          ArretSignale(
+            id: 'c3',
+            nom: 'Coordonnées nulles',
+            latitude: 0,
+            longitude: 0,
+            typeTransport: TransportType.sotra,
+            statut: 'valide',
+          ),
+        ],
+      );
+
+      final features = geojson['features'] as List;
+      expect(features.length, 2);
+
+      final verified = (features[0] as Map)['properties'] as Map;
+      expect(verified['community'], 1);
+      expect(verified['statut'], 'valide');
+      expect(verified['icon'], MapAnnotationManager.communityVerifiedImageId);
+
+      final pending = (features[1] as Map)['properties'] as Map;
+      expect(pending['community'], 1);
+      expect(pending['statut'], 'en_attente');
+      expect(pending['icon'], MapAnnotationManager.communityPendingImageId);
     });
 
     test('gère une liste vide', () {

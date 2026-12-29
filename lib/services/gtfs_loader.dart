@@ -48,7 +48,11 @@ class GtfsLoader {
       if (name.isEmpty) continue;
 
       final agencyId = route['agency_id'] ?? '';
-      final type = _transportType(agencies[agencyId] ?? '');
+      final agencyName = agencies[agencyId] ?? '';
+      final type = _transportType(agencyName);
+      final taxiMeta = type == TransportType.woroWoro
+          ? deduireTaxiPartageDepuisAgency(agencyName)
+          : (famille: FamilleTaxiPartage.inconnue, commune: null);
 
       final routeTripsList = routeTrips[routeId] ?? [];
       if (routeTripsList.isEmpty) continue;
@@ -73,6 +77,8 @@ class GtfsLoader {
         suffixe: 'A',
         name: name,
         type: type,
+        famille: taxiMeta.famille,
+        commune: taxiMeta.commune,
         sequenceStopIds: stops0,
         stops: stops,
       );
@@ -89,6 +95,8 @@ class GtfsLoader {
           suffixe: 'R',
           name: name,
           type: type,
+          famille: taxiMeta.famille,
+          commune: taxiMeta.commune,
           sequenceStopIds: stops1,
           stops: stops,
         );
@@ -115,6 +123,8 @@ class GtfsLoader {
     required String suffixe,
     required String name,
     required TransportType type,
+    required FamilleTaxiPartage famille,
+    required String? commune,
     required List<String> sequenceStopIds,
     required Map<String, Arret> stops,
   }) {
@@ -147,7 +157,48 @@ class GtfsLoader {
       conseil: type == TransportType.woroWoro
           ? 'Dites votre arrêt au chauffeur avant de monter.'
           : 'Demandez au chauffeur si il dessert votre arrêt.',
+      famille: famille,
+      commune: commune,
     );
+  }
+
+  /// Déduit la famille de taxi partagé et la commune depuis `agency_name` GTFS.
+  ///
+  /// Règles conservatives (ne devine jamais) :
+  /// - `Woro-woro de <Commune>` / `Woro-woro d'<Commune>` → [FamilleTaxiPartage.communautaire]
+  ///   + nom d'origine de la commune conservé pour l'affichage.
+  /// - `Woro-woro Banalisé` → [FamilleTaxiPartage.inconnue] + `commune: null`
+  ///   (en attente de confirmation terrain).
+  /// - Tout autre cas (autre mode, vide, ambigu) → [FamilleTaxiPartage.inconnue]
+  ///   + `commune: null`.
+  static ({FamilleTaxiPartage famille, String? commune})
+      deduireTaxiPartageDepuisAgency(String agencyName) {
+    final trimmed = agencyName.trim();
+    if (trimmed.isEmpty) {
+      return (famille: FamilleTaxiPartage.inconnue, commune: null);
+    }
+
+    final lower = trimmed.toLowerCase();
+    if (!lower.contains('woro')) {
+      return (famille: FamilleTaxiPartage.inconnue, commune: null);
+    }
+
+    if (lower.contains('banalis')) {
+      return (famille: FamilleTaxiPartage.inconnue, commune: null);
+    }
+
+    final match = RegExp(
+      r"^woro[- ]woro\s+(?:de\s+|d['’]\s*)(.+)$",
+      caseSensitive: false,
+    ).firstMatch(trimmed);
+    if (match != null) {
+      final commune = match.group(1)?.trim();
+      if (commune != null && commune.isNotEmpty) {
+        return (famille: FamilleTaxiPartage.communautaire, commune: commune);
+      }
+    }
+
+    return (famille: FamilleTaxiPartage.inconnue, commune: null);
   }
 
   TransportType _transportType(String agencyName) {

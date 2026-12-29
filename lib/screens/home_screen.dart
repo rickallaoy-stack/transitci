@@ -72,6 +72,8 @@ class _HomeScreenState extends State<HomeScreen>
   ExplorerAmbienceMode _ambienceMode = SettingsService.ambienceModeNotifier.value;
   ExplorerAmbience _resolvedAmbience =
       SettingsService.ambienceModeNotifier.value.resolve();
+  ExplorerGraphicsQuality _graphicsQuality =
+      SettingsService.graphicsQualityNotifier.value;
   Timer? _ambienceTimer;
   String? _mapStyleString;
   String? _errorMessage;
@@ -80,7 +82,6 @@ class _HomeScreenState extends State<HomeScreen>
 
   // ── Markers MapLibre ────────────────────────────────────────────
   GaresMapLayer? _garesLayer;
-  final Map<String, Symbol> _overlaySymbols = {};
 
   // ── Timers & streams ────────────────────────────────────────────
   Timer? _vehiculeTimer;
@@ -140,6 +141,9 @@ class _HomeScreenState extends State<HomeScreen>
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     SettingsService.ambienceModeNotifier.addListener(_onAmbienceSettingChanged);
+    SettingsService.graphicsQualityNotifier.addListener(
+      _onGraphicsQualityChanged,
+    );
     _loadSettings();
     _chargerGtfsEnArrierePlan();
     GuideService().start();
@@ -164,17 +168,23 @@ class _HomeScreenState extends State<HomeScreen>
 
   Future<void> _loadSettings() async {
     final mode = await SettingsService.getAmbienceMode();
+    final quality = await SettingsService.getExplorerGraphicsQuality();
     final ambience = mode.resolve();
     final style = await _loadStyleForAmbience(ambience);
     if (!mounted) return;
     setState(() {
       _ambienceMode = mode;
+      _graphicsQuality = quality;
       _resolvedAmbience = ambience;
       _mapStyleString = style;
     });
     _configureAmbienceTimer();
     final controller = _mapController;
-    if (controller != null) await controller.setStyle(style);
+    if (controller != null) {
+      _styleLoaded = false;
+      _garesLayer = null;
+      await controller.setStyle(style);
+    }
   }
 
   Future<String> _loadStyleForAmbience(ExplorerAmbience ambience) async {
@@ -225,6 +235,14 @@ class _HomeScreenState extends State<HomeScreen>
     }
   }
 
+  void _onGraphicsQualityChanged() {
+    if (!mounted) return;
+    final quality = SettingsService.graphicsQualityNotifier.value;
+    if (quality == _graphicsQuality) return;
+    setState(() => _graphicsQuality = quality);
+    unawaited(_applyResolvedAmbience(_resolvedAmbience));
+  }
+
   Future<void> _setAmbienceMode(ExplorerAmbienceMode mode) async {
     await SettingsService.setAmbienceMode(mode);
   }
@@ -237,7 +255,11 @@ class _HomeScreenState extends State<HomeScreen>
       _mapStyleString = style;
     });
     final controller = _mapController;
-    if (controller != null) await controller.setStyle(style);
+    if (controller != null) {
+      _styleLoaded = false;
+      _garesLayer = null;
+      await controller.setStyle(style);
+    }
   }
 
   Future<void> _preloadIcons() async {
@@ -261,7 +283,7 @@ class _HomeScreenState extends State<HomeScreen>
   // ── Chargement style MapLibre ────────────────────────────────────
 
   Future<void> _onStyleLoaded() async {
-    _overlaySymbols.clear();
+    final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     _garesLayer = null;
     setState(() => _styleLoaded = false);
 
@@ -274,26 +296,32 @@ class _HomeScreenState extends State<HomeScreen>
       await _annotationManager!.addImage('_icon_user_position', _iconUserPosition!);
       await _annotationManager!.addImage('_icon_user_position_pulse', _iconUserPositionPulse!);
       await _annotationManager!.addUserLocationImage('user_position_marker');
-      await _annotationManager!.addColoredCircleImage('circle_orange', const Color(0xFFFF6B2B), 32);
-      await _annotationManager!.addColoredCircleImage('circle_green',  const Color(0xFF4CAF50), 32);
-      await _annotationManager!.addColoredCircleImage('circle_blue',   const Color(0xFF2196F3), 32);
-      await _annotationManager!.addColoredCircleImage('circle_red',    const Color(0xFFF44336), 32);
-      await _annotationManager!.addColoredCircleImage('circle_purple', const Color(0xFF9C27B0), 32);
-      await _annotationManager!.addColoredCircleImage('circle_yellow', const Color(0xFFFFEB3B), 32);
 
       await _annotationManager!.addPinImage('pin_depart', const Color(0xFF00C896));
       await _annotationManager!.addPinImage('pin_destination', const Color(0xFFFF6B2B));
 
-      // Couches natives des gares : une source GeoJSON + 4 couches, bien plus
-      // légères que des centaines de Symbol et sans surcharge au refresh.
+      // Couches natives des gares : une source GeoJSON + 4 SymbolLayer avec
+      // badges Canvas par mode (2x/3x), terminus et arrêts communautaires.
       final controller = _mapController;
-      if (controller != null) {
+      if (controller != null && mounted) {
         // Garantit que les marqueurs de départ et de position ne soient jamais
         // masqués par la détection de collision avec les libellés de la carte.
         await controller.setSymbolIconAllowOverlap(true);
         await controller.setSymbolIconIgnorePlacement(true);
-        _garesLayer = GaresMapLayer(controller, isNight: _isNight);
-        await _garesLayer!.install();
+        final layer = GaresMapLayer(
+          controller,
+          annotationManager: _annotationManager,
+          ambience: _resolvedAmbience,
+          graphicsQuality: _graphicsQuality,
+          devicePixelRatio: devicePixelRatio,
+        );
+        _garesLayer = layer;
+        await layer.install();
+        if (!mounted || _garesLayer != layer) return;
+        if (_arretsSignales.isNotEmpty) {
+          await layer.updateArretsSignales(_arretsSignales);
+          if (!mounted || _garesLayer != layer) return;
+        }
       }
 
       if (!_styleReadyCompleter.isCompleted) _styleReadyCompleter.complete();
@@ -573,23 +601,9 @@ if (_lastPositionUpdate != null &&
   }
 
   Future<void> _ajouterMarqueursSignales() async {
-    if (!_styleLoaded || _annotationManager == null) return;
-    final nouveaux = <String, Symbol>{};
-    for (final e in _overlaySymbols.entries) {
-      if (!e.key.startsWith('signale_')) nouveaux[e.key] = e.value;
-    }
-    for (int i = 0; i < _arretsSignales.length; i++) {
-      final a = _arretsSignales[i];
-      final imageName = a.statut == 'valide' ? 'circle_green' : 'circle_purple';
-      final marker = await _annotationManager?.addMarker(
-        id: 'signale_$i',
-        position: LatLng(a.latitude, a.longitude),
-        imageName: imageName,
-      );
-      if (marker != null) nouveaux['signale_$i'] = marker;
-    }
-    _overlaySymbols.clear();
-    _overlaySymbols.addAll(nouveaux);
+    final layer = _garesLayer;
+    if (!_styleLoaded || layer == null) return;
+    await layer.updateArretsSignales(_arretsSignales);
   }
 
   // ── Signalement ─────────────────────────────────────────────────
@@ -1216,6 +1230,9 @@ if (_lastPositionUpdate != null &&
   @override
   void dispose() {
     SettingsService.ambienceModeNotifier.removeListener(_onAmbienceSettingChanged);
+    SettingsService.graphicsQualityNotifier.removeListener(
+      _onGraphicsQualityChanged,
+    );
     WidgetsBinding.instance.removeObserver(this);
     _ambienceTimer?.cancel();
     _cameraDebounce?.cancel();

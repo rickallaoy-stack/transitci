@@ -155,6 +155,8 @@ class ArretService {
         prix: ligne.prix,
         couleurVehicule: ligne.couleurVehicule,
         conseil: ligne.conseil,
+        famille: ligne.famille,
+        commune: ligne.commune,
       );
     }).toList();
   }

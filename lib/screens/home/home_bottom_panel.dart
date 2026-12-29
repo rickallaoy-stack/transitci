@@ -2,6 +2,7 @@ import 'dart:math' as math;
 import 'dart:ui' show PointerDeviceKind;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/scheduler.dart';
 import 'package:flutter/services.dart';
 
 import '../../app_theme.dart';
@@ -105,10 +106,31 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
   }
 
   void _onSheetSizeChanged() {
-    if (mounted) setState(() {});
+    if (!mounted || !_controller.isAttached) return;
+    final nextExpanded = _controller.size > _lastMidpoint;
+    if (nextExpanded == _lastExpanded) return;
+    final phase = SchedulerBinding.instance.schedulerPhase;
+    if (phase == SchedulerPhase.persistentCallbacks ||
+        phase == SchedulerPhase.midFrameMicrotasks) {
+      if (_sheetRebuildScheduled) return;
+      _sheetRebuildScheduled = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        _sheetRebuildScheduled = false;
+        if (!mounted || !_controller.isAttached) return;
+        final currentExpanded = _controller.size > _lastMidpoint;
+        if (currentExpanded != _lastExpanded) {
+          setState(() => _lastExpanded = currentExpanded);
+        }
+      });
+      return;
+    }
+    setState(() => _lastExpanded = nextExpanded);
   }
 
   double _lastAvailableHeight = 0;
+  double _lastMidpoint = 0.55;
+  bool _lastExpanded = false;
+  bool _sheetRebuildScheduled = false;
 
   double _currentMinSize(BuildContext context) {
     final height = _lastAvailableHeight > 0
@@ -246,6 +268,8 @@ class HomeBottomPanelState extends State<HomeBottomPanel> {
           ..sort();
 
         final expanded = _isExpandedFor(initialSize, maxSize);
+        _lastMidpoint = (initialSize + maxSize) / 2;
+        _lastExpanded = expanded;
 
         return PopScope(
           canPop: !_isSearching,

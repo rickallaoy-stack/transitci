@@ -101,4 +101,42 @@ void main() {
     expect(cache.readLignesSotra(), isEmpty);
     expect(cache.readRows('inconnu'), isEmpty);
   });
+
+  test('lignes T1 : famille et commune conservées, anciennes entrées v1 invalidées', () async {
+    const ligne = Ligne(
+      id: 'woro-pb',
+      nom: 'Marché Port-Bouët ↔ Vridi',
+      type: TransportType.woroWoro,
+      terminusDepart: Arret(nom: 'Marché', latitude: 5.26, longitude: -3.93),
+      terminusArrivee: Arret(nom: 'Vridi', latitude: 5.25, longitude: -3.99),
+      prix: 300,
+      couleurVehicule: '#1779C2',
+      famille: FamilleTaxiPartage.communautaire,
+      commune: 'Port-Bouët',
+    );
+
+    await cache.saveLignes(const [ligne]);
+    final raw = cache.readRows(OfflineCacheService.keyLignes).single;
+    expect(raw.containsKey('places'), isFalse);
+
+    final restored = cache.readLignes();
+    expect(restored.single.famille, FamilleTaxiPartage.communautaire);
+    expect(restored.single.commune, 'Port-Bouët');
+    expect(restored.single.places, 4);
+
+    // Simule un ancien cache v1 (sans clé de version ni famille/commune).
+    await Hive.close();
+    Hive.init(tempDir.path);
+    final box = await Hive.openBox<String>('transit_offline_test');
+    await box.delete(OfflineCacheService.keyLignesSchemaVersion);
+    await box.put(
+      OfflineCacheService.keyLignes,
+      '[{"id":"old","nom":"Ancienne","type":"woro_woro","depart":{"nom":"A","latitude":5.3,"longitude":-4.0},"arrivee":{"nom":"B","latitude":5.31,"longitude":-4.01},"prix":300}]',
+    );
+    await box.close();
+
+    // La ré-initialisation invalide les anciennes lignes v1.
+    await cache.initAt(tempDir.path);
+    expect(cache.readLignes(), isEmpty);
+  });
 }
