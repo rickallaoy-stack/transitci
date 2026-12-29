@@ -1,8 +1,14 @@
+# Endpoints publics passagers (sans session utilisateur) :
+# - protégés par hasValidProjectKey (header apikey = clé publishable/anon)
+# - protégés par rate-limit persistant DB fail-closed (par IP + plafond journalier)
+# - verify_jwt = false requis pour accepter les clés sb_publishable_* et éviter
+#   le rejet passerelle avant les en-têtes CORS en Web.
+
 [functions.gemini-proxy]
-verify_jwt = true
+verify_jwt = false
 
 [functions.weather-proxy]
-verify_jwt = true
+verify_jwt = false
 
 [functions.jev-proxy]
-verify_jwt = true
+verify_jwt = false

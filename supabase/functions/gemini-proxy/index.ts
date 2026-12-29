@@ -1,10 +1,14 @@
 import {
+  allowDailyGlobalLimit,
+  allowDailyIpLimit,
   allowRequest,
   corsHeaders,
+  getEnv,
   hasOnlyFields,
   hasValidProjectKey,
   jsonResponse,
   readJson,
+  serveIfDeno,
 } from '../_shared/security.ts';
 
 const allowedRequestFields = [
@@ -16,26 +20,45 @@ const allowedRequestFields = [
   'preferredTransport',
   'responseStyle',
 ] as const;
+
+/// Allowlist stricte des modèles économiques autorisés côté serveur.
+export const ALLOWED_GEMINI_MODELS = new Set([
+  'gemini-flash-latest',
+  'gemini-3.5-flash-lite',
+]);
+
+/// 25 req/min/IP (IP mobiles CGNAT partagées à Abidjan),
+/// 150 req/24h/IP et 1 000 req/24h global (plafond de coût journalier).
+export const GEMINI_IP_LIMIT_PER_MIN = 25;
+export const GEMINI_DAILY_IP_LIMIT = 150;
+export const GEMINI_DAILY_GLOBAL_LIMIT = 1_000;
+
 const transports = new Set(['SOTRA', 'Gbaka', 'Woro-Woro', 'Yango', 'Aucun']);
 const responseStyles = new Set(['Concise', 'Simple', 'Detaillee']);
 const outputTokenOptions = new Set([256, 512, 1024, 2048]);
 
 type ChatMessage = { role: 'user' | 'assistant'; text: string };
 
-Deno.serve(async (request) => {
+export async function handleRequest(
+  request: Request,
+  fetchImpl: typeof fetch = fetch,
+): Promise<Response> {
   if (request.method === 'OPTIONS') {
     return new Response('ok', { headers: corsHeaders });
   }
   if (request.method !== 'POST') {
     return jsonResponse({ error: 'method_not_allowed' }, 405);
   }
+  // 1) Vérification apikey
   if (!hasValidProjectKey(request)) {
     return jsonResponse({ error: 'invalid_project_key' }, 401);
   }
-  if (!await allowRequest(request, 'gemini', 10)) {
+  // 2) Limite IP par minute
+  if (!await allowRequest(request, 'gemini', GEMINI_IP_LIMIT_PER_MIN, 60_000, fetchImpl)) {
     return jsonResponse({ error: 'rate_limited' }, 429);
   }
 
+  // 3) Validation complète du corps avant toute consommation de quota journalier
   const body = await readJson(request, 16_000);
   if (!body || !hasOnlyFields(body, allowedRequestFields)) {
     return jsonResponse({ error: 'invalid_request' }, 400);
@@ -52,8 +75,7 @@ Deno.serve(async (request) => {
   if (typeof prompt !== 'string' || prompt.trim().length === 0 || prompt.length > 6000) {
     return jsonResponse({ error: 'invalid_prompt' }, 400);
   }
-  if (typeof model !== 'string' || model.length > 80 ||
-      !/^[a-zA-Z0-9._-]+$/.test(model)) {
+  if (typeof model !== 'string' || !ALLOWED_GEMINI_MODELS.has(model)) {
     return jsonResponse({ error: 'invalid_model' }, 400);
   }
   if (typeof temperature !== 'number' || !Number.isFinite(temperature) ||
@@ -92,10 +114,21 @@ Deno.serve(async (request) => {
     return jsonResponse({ error: 'prompt_too_large' }, 413);
   }
 
-  const apiKey = Deno.env.get('GEMINI_API_KEY');
+  const apiKey = getEnv('GEMINI_API_KEY');
   if (!apiKey) {
     return jsonResponse({ error: 'proxy_misconfigured' }, 503);
   }
+
+  // 4) Quota journalier par IP
+  if (!await allowDailyIpLimit(request, 'gemini', GEMINI_DAILY_IP_LIMIT, fetchImpl)) {
+    return jsonResponse({ error: 'daily_ip_quota_reached' }, 429);
+  }
+  // 5) Quota journalier global (uniquement pour les requêtes valides)
+  if (!await allowDailyGlobalLimit('gemini', GEMINI_DAILY_GLOBAL_LIMIT, fetchImpl)) {
+    return jsonResponse({ error: 'daily_quota_reached' }, 429);
+  }
+
+  // 6) Appel externe Gemini
 
   const preference = preferredTransport === 'Aucun'
     ? 'Aucun mode préféré : choisis selon le besoin.'
@@ -118,7 +151,7 @@ Deno.serve(async (request) => {
   const controller = new AbortController();
   const timeout = setTimeout(() => controller.abort(), 36_000);
   try {
-    const upstream = await fetch(
+    const upstream = await fetchImpl(
       `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent?key=${encodeURIComponent(apiKey)}`,
       {
         method: 'POST',
@@ -162,4 +195,6 @@ Deno.serve(async (request) => {
   } finally {
     clearTimeout(timeout);
   }
-});
+}
+
+serveIfDeno(handleRequest);
