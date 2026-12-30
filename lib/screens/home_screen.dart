@@ -89,9 +89,14 @@ class _HomeScreenState extends State<HomeScreen>
   bool _positionStreamStarted = false;
   bool _followUser = false;
   bool _isLoadingVehicles = false;
+  int _liveVehicleCount = 0;
+  final Map<String, LatLng> _vehiculeLastPos = {};
+  final Map<String, double> _vehiculeLastBearing = {};
   Timer? _cameraDebounce;
   DateTime? _lastPositionUpdate;
+  DateTime? _lastUiOverlayInteractionAt;
   static const _positionThrottle = Duration(milliseconds: 1000);
+  static const _uiOverlayClickGuard = Duration(milliseconds: 350);
 
   // ── Données ─────────────────────────────────────────────────────
   List<ArretSignale> _arretsSignales = [];
@@ -244,7 +249,24 @@ class _HomeScreenState extends State<HomeScreen>
   }
 
   Future<void> _setAmbienceMode(ExplorerAmbienceMode mode) async {
+    _markUiOverlayInteraction();
     await SettingsService.setAmbienceMode(mode);
+  }
+
+  void _markUiOverlayInteraction() {
+    _lastUiOverlayInteractionAt = DateTime.now();
+  }
+
+  bool get _shouldIgnoreMapTap {
+    if (!_styleLoaded || _rechercheActive || _isLoading) return true;
+    final route = ModalRoute.of(context);
+    if (route != null && !route.isCurrent) return true;
+    final lastTap = _lastUiOverlayInteractionAt;
+    if (lastTap != null &&
+        DateTime.now().difference(lastTap) < _uiOverlayClickGuard) {
+      return true;
+    }
+    return false;
   }
 
   Future<void> _applyResolvedAmbience(ExplorerAmbience ambience) async {
@@ -285,6 +307,7 @@ class _HomeScreenState extends State<HomeScreen>
   Future<void> _onStyleLoaded() async {
     final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     _garesLayer = null;
+    _annotationManager?.resetTrackedMarkersAfterStyleReload();
     setState(() => _styleLoaded = false);
 
     if (_iconUserPosition == null || _iconUserPositionPulse == null) {
@@ -299,6 +322,11 @@ class _HomeScreenState extends State<HomeScreen>
 
       await _annotationManager!.addPinImage('pin_depart', const Color(0xFF00C896));
       await _annotationManager!.addPinImage('pin_destination', const Color(0xFFFF6B2B));
+      await _annotationManager!.registerLiveVehicleIcons(
+        ambience: _resolvedAmbience,
+        graphicsQuality: _graphicsQuality,
+        devicePixelRatio: devicePixelRatio,
+      );
 
       // Couches natives des gares : une source GeoJSON + 4 SymbolLayer avec
       // badges Canvas par mode (2x/3x), terminus et arrêts communautaires.
@@ -490,6 +518,7 @@ class _HomeScreenState extends State<HomeScreen>
 
     // Attendre que le style MapLibre soit prêt avant de pousser les gares
     await _styleReadyCompleter.future;
+    if (!mounted) return;
 
     if (_mapController != null) {
       ClusterService.mettreAJourCamera(CameraPosition(target: center, zoom: 14));
@@ -500,6 +529,7 @@ class _HomeScreenState extends State<HomeScreen>
       arretsSupabase: arretsSupabase,
     );
     _chargerVehiculesLive();
+    _vehiculeTimer?.cancel();
     _vehiculeTimer = Timer.periodic(
         const Duration(seconds: 30), (_) => _chargerVehiculesLive());
   }
@@ -876,16 +906,23 @@ if (_lastPositionUpdate != null &&
             top: topPad + 12,
             left: 16,
             right: 16,
-            child: ValueListenableBuilder<bool>(
-              valueListenable: OfflineCacheService.instance.offline,
-              builder: (context, isOffline, _) => HomeHeader(
-                ambienceMode: _ambienceMode,
-                resolvedAmbience: _resolvedAmbience,
-                isNight: _isNight,
-                isLoading: _isLoading,
-                isOffline: isOffline,
-                lastSync: OfflineCacheService.instance.lastSync.value,
-                onAmbienceModeChanged: _setAmbienceMode,
+            child: Listener(
+              behavior: HitTestBehavior.deferToChild,
+              onPointerDown: (_) => _markUiOverlayInteraction(),
+              onPointerUp: (_) => _markUiOverlayInteraction(),
+              child: ValueListenableBuilder<bool>(
+                valueListenable: OfflineCacheService.instance.offline,
+                builder: (context, isOffline, _) => HomeHeader(
+                  ambienceMode: _ambienceMode,
+                  resolvedAmbience: _resolvedAmbience,
+                  isNight: _isNight,
+                  isLoading: _isLoading,
+                  isOffline: isOffline,
+                  lastSync: OfflineCacheService.instance.lastSync.value,
+                  liveVehicleCount: _liveVehicleCount,
+                  graphicsQuality: _graphicsQuality,
+                  onAmbienceModeChanged: _setAmbienceMode,
+                ),
               ),
             ),
           ),
@@ -899,17 +936,22 @@ if (_lastPositionUpdate != null &&
               child: AnimatedOpacity(
                 duration: const Duration(milliseconds: 200),
                 opacity: _rechercheActive ? 0.0 : 1.0,
-                child: HomeMapControls(
-                  isNight: _isNight,
-                  followUser: _followUser,
-                  onToggleFollow: _toggleFollow,
-                  hasCustomDeparture: _hasCustomDeparture,
-                  selectingDepartureMode: _selectingDepartureMode,
-                  onToggleDepartureMode: _toggleDepartureSelectionMode,
-                  onResetDeparture:
-                      _hasCustomDeparture ? _clearDeparturePosition : null,
-                  is3DMode: _is3DMode,
-                  onToggle3D: _toggle3D,
+                child: Listener(
+                  behavior: HitTestBehavior.deferToChild,
+                  onPointerDown: (_) => _markUiOverlayInteraction(),
+                  onPointerUp: (_) => _markUiOverlayInteraction(),
+                  child: HomeMapControls(
+                    isNight: _isNight,
+                    followUser: _followUser,
+                    onToggleFollow: _toggleFollow,
+                    hasCustomDeparture: _hasCustomDeparture,
+                    selectingDepartureMode: _selectingDepartureMode,
+                    onToggleDepartureMode: _toggleDepartureSelectionMode,
+                    onResetDeparture:
+                        _hasCustomDeparture ? _clearDeparturePosition : null,
+                    is3DMode: _is3DMode,
+                    onToggle3D: _toggle3D,
+                  ),
                 ),
               ),
             ),
@@ -964,33 +1006,38 @@ if (_lastPositionUpdate != null &&
             left: 0,
             right: 0,
             bottom: _rechercheActive ? 0 : 64 + bottomPad,
-            child: HomeBottomPanel(
-              key: _bottomPanelKey,
-              isNight: _isNight,
-              canSearch: _canSearch,
-              hasCurrentPosition: _currentPosition != null,
-              hasCustomDeparture: _hasCustomDeparture,
-              departureLabel: _departureLabel,
-              onReportProblem: _ouvrirSignalerProbleme,
-              onAddStop: _ouvrirAjouterArret,
-              onDestinationSelected: (nom, lat, lon) {
-                setState(() {
-                  _destNom = nom;
-                  _destLat = lat;
-                  _destLon = lon;
-                });
-                _onDestinationSubmitted(nom, lat, lon);
-              },
-              onGo: _canSearch
-                  ? () => _onDestinationSubmitted(_destNom!, _destLat!, _destLon!)
-                  : null,
-              onToggleDepartureMode: _toggleDepartureSelectionMode,
-              onResetDeparture: _clearDeparturePosition,
-              onSearchActiveChanged: (active) {
-                if (_rechercheActive != active) {
-                  setState(() => _rechercheActive = active);
-                }
-              },
+            child: Listener(
+              behavior: HitTestBehavior.deferToChild,
+              onPointerDown: (_) => _markUiOverlayInteraction(),
+              onPointerUp: (_) => _markUiOverlayInteraction(),
+              child: HomeBottomPanel(
+                key: _bottomPanelKey,
+                isNight: _isNight,
+                canSearch: _canSearch,
+                hasCurrentPosition: _currentPosition != null,
+                hasCustomDeparture: _hasCustomDeparture,
+                departureLabel: _departureLabel,
+                onReportProblem: _ouvrirSignalerProbleme,
+                onAddStop: _ouvrirAjouterArret,
+                onDestinationSelected: (nom, lat, lon) {
+                  setState(() {
+                    _destNom = nom;
+                    _destLat = lat;
+                    _destLon = lon;
+                  });
+                  _onDestinationSubmitted(nom, lat, lon);
+                },
+                onGo: _canSearch
+                    ? () => _onDestinationSubmitted(_destNom!, _destLat!, _destLon!)
+                    : null,
+                onToggleDepartureMode: _toggleDepartureSelectionMode,
+                onResetDeparture: _clearDeparturePosition,
+                onSearchActiveChanged: (active) {
+                  if (_rechercheActive != active) {
+                    setState(() => _rechercheActive = active);
+                  }
+                },
+              ),
             ),
           ),
 
@@ -1005,10 +1052,15 @@ if (_lastPositionUpdate != null &&
             right: 0,
             child: IgnorePointer(
               ignoring: _rechercheActive,
-              child: _TransitNavBar(
-                currentTab: _currentTab,
-                isNight: _isNight,
-                onTap: _onNavTap,
+              child: Listener(
+                behavior: HitTestBehavior.deferToChild,
+                onPointerDown: (_) => _markUiOverlayInteraction(),
+                onPointerUp: (_) => _markUiOverlayInteraction(),
+                child: _TransitNavBar(
+                  currentTab: _currentTab,
+                  isNight: _isNight,
+                  onTap: _onNavTap,
+                ),
               ),
             ),
           ),
@@ -1028,16 +1080,58 @@ if (_lastPositionUpdate != null &&
     _isLoadingVehicles = true;
     try {
       final vehicles = await SupabaseService.getVehiculesLive();
-      if (!mounted) return;
+      if (!mounted || !_styleLoaded || _annotationManager == null) return;
+
+      final snapshots = <LiveVehicleSnapshot>[];
+      final seenIds = <String>{};
+
       for (final v in vehicles) {
-        final lat = double.tryParse(v['latitude']?.toString() ?? '') ?? 0.0;
-        final lon = double.tryParse(v['longitude']?.toString() ?? '') ?? 0.0;
-        final id = v['id']?.toString() ?? v['chauffeur_id']?.toString() ?? '$lat:$lon';
-        await _annotationManager?.addMarker(
-          id: id,
-          position: LatLng(lat, lon),
-          imageName: '_icon_user_position',
+        final lat = double.tryParse(v['latitude']?.toString() ?? '');
+        final lon = double.tryParse(v['longitude']?.toString() ?? '');
+        if (lat == null || lon == null || (lat == 0.0 && lon == 0.0)) continue;
+        if (!lat.isFinite || !lon.isFinite) continue;
+
+        final id = v['id']?.toString() ??
+            v['chauffeur_id']?.toString() ??
+            '$lat:$lon';
+        if (!seenIds.add(id)) continue;
+
+        final pos = LatLng(lat, lon);
+        final ligneRaw = v['lignes'];
+        final chauffeurRaw = v['chauffeurs'];
+        final rawMode = (ligneRaw is Map ? ligneRaw['type']?.toString() : null) ??
+            (chauffeurRaw is Map ? chauffeurRaw['type_vehicule']?.toString() : null);
+
+        var bearing = MapAnnotationManager.parseHeadingDegrees(v['heading']);
+        if (bearing == null) {
+          final prevPos = _vehiculeLastPos[id];
+          if (prevPos != null &&
+              MapAnnotationManager.distanceMeters(prevPos, pos) >= 8.0) {
+            bearing = MapAnnotationManager.computeBearingDegrees(prevPos, pos);
+          } else {
+            bearing = _vehiculeLastBearing[id] ?? 0.0;
+          }
+        }
+        _vehiculeLastPos[id] = pos;
+        _vehiculeLastBearing[id] = bearing;
+
+        snapshots.add(
+          LiveVehicleSnapshot(
+            id: id,
+            position: pos,
+            bearing: bearing,
+            mode: rawMode,
+          ),
         );
+      }
+
+      // Nettoie les positions mémorisées des véhicules disparus.
+      _vehiculeLastPos.removeWhere((id, _) => !seenIds.contains(id));
+      _vehiculeLastBearing.removeWhere((id, _) => !seenIds.contains(id));
+
+      final count = await _annotationManager!.syncLiveVehicles(snapshots);
+      if (mounted && count != _liveVehicleCount) {
+        setState(() => _liveVehicleCount = count);
       }
     } catch (e) {
       debugPrint('Erreur chargement vehicules live: $e');
@@ -1082,6 +1176,8 @@ if (_lastPositionUpdate != null &&
   // ── Tap carte / gare ──────────────────────────────────────────────
 
   Future<void> _onMapTap(Point<double> point, LatLng coordinates) async {
+    if (_shouldIgnoreMapTap) return;
+
     if (_selectingDepartureMode) {
       _setDeparturePosition(coordinates);
       return;
@@ -1091,7 +1187,7 @@ if (_lastPositionUpdate != null &&
     if (layer == null) return;
 
     final item = await layer.hitTest(point);
-    if (item == null || !mounted) return;
+    if (item == null || !mounted || _shouldIgnoreMapTap) return;
     HapticFeedback.lightImpact();
     _showGareBottomSheet(item);
   }

@@ -148,6 +148,7 @@ class GaresMapLayer {
             textIgnorePlacement: false,
           ),
           minzoom: _zoomLibellesArrets,
+          enableInteraction: false,
           filter: const [
             '!=',
             ['get', 'terminus'],
@@ -191,6 +192,7 @@ class GaresMapLayer {
             symbolSortKey: 10,
           ),
           minzoom: _zoomLibellesTerminus,
+          enableInteraction: false,
           filter: const [
             '==',
             ['get', 'terminus'],
@@ -234,6 +236,7 @@ class GaresMapLayer {
               1,
             ],
           ),
+          enableInteraction: false,
           filter: const [
             '!=',
             ['get', 'terminus'],
@@ -272,6 +275,7 @@ class GaresMapLayer {
             iconPadding: 1,
             symbolSortKey: 10,
           ),
+          enableInteraction: false,
           filter: const [
             '==',
             ['get', 'terminus'],
@@ -387,11 +391,21 @@ class GaresMapLayer {
 
     List features = const [];
     try {
-      // Une zone de 22 px rend les badges faciles à toucher.
-      final rect = Rect.fromCircle(
-        center: Offset(point.x, point.y),
-        radius: 22,
-      );
+      // Sur Web, maplibre_gl_web mappe `rect` vers [[left, bottom], [right, top]].
+      // Avec `Rect.fromCircle` (top < bottom), y1 > y2 peut produire une boîte
+      // inversée selon la version de MapLibre GL JS : on passe donc top >= bottom
+      // sur Web pour envoyer [[x - r, y - r], [x + r, y + r]].
+      final rect = kIsWeb
+          ? Rect.fromLTRB(
+              point.x - 22,
+              point.y + 22,
+              point.x + 22,
+              point.y - 22,
+            )
+          : Rect.fromCircle(
+              center: Offset(point.x, point.y),
+              radius: 22,
+            );
       features = await controller.queryRenderedFeaturesInRect(
         rect,
         hitLayerIds,
@@ -399,6 +413,11 @@ class GaresMapLayer {
       );
     } catch (e) {
       debugPrint('⚠️ GaresMapLayer.hitTest rect: $e');
+    }
+
+    // Repli sur le point exact si la requête par rectangle échoue ou renvoie vide
+    // (ex. différence de convention y1/y2 ou version MapLibre GL JS).
+    if (features.isEmpty) {
       try {
         features = await controller.queryRenderedFeatures(
           point,

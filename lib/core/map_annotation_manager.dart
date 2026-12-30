@@ -481,6 +481,12 @@ class MapAnnotationManager {
     _symbols.clear();
   }
 
+  /// Réinitialise les caches locaux de symboles après un changement de style
+  /// MapLibre, sans appeler `removeSymbol` sur un style déjà remplacé.
+  void resetTrackedMarkersAfterStyleReload() {
+    _symbols.clear();
+  }
+
   Future<void> clearLines() async {
     for (final entry in _lines.entries.toList()) {
       await controller.removeLine(entry.value);
@@ -1487,4 +1493,278 @@ class MapAnnotationManager {
         ..strokeJoin = StrokeJoin.round,
     );
   }
+
+  // ── Véhicules en direct (Étape 3 — sprites orientés + synchro sans fuite) ──
+
+  /// Préfixe réservé aux symboles de véhicules live (isolé de `user_position`).
+  static const String liveVehicleMarkerPrefix = 'live_vehicule_';
+
+  /// Taille logique (en dp) d'un marqueur de véhicule en direct.
+  static const double liveVehicleLogicalSize = 34.0;
+
+  /// Identifiant d'image MapLibre d'un véhicule live pour un mode donné.
+  ///
+  /// Réutilise [resolveModeBadgeConfig] : les alias (`woro_woro`, `warren`)
+  /// et les modes inconnus / inactifs (`metro`, `bateau_bus`, `yango`...)
+  /// retombent automatiquement sur le sprite neutre.
+  static String liveVehicleImageIdForMode(String? rawMode) {
+    final config = resolveModeBadgeConfig(rawMode);
+    return 'live_vehicle_${config.key}';
+  }
+
+  /// Normalise un cap (en degrés `0..360`) lu depuis Supabase, ou `null` si absent.
+  static double? parseHeadingDegrees(dynamic raw) {
+    if (raw == null) return null;
+    final value = raw is num ? raw.toDouble() : double.tryParse(raw.toString());
+    if (value == null || !value.isFinite) return null;
+    final normalized = value % 360.0;
+    return normalized < 0 ? normalized + 360.0 : normalized;
+  }
+
+  /// Distance approximative (Haversine) en mètres entre deux points GPS.
+  static double distanceMeters(LatLng a, LatLng b) {
+    const earthRadius = 6371000.0;
+    final dLat = (b.latitude - a.latitude) * math.pi / 180.0;
+    final dLon = (b.longitude - a.longitude) * math.pi / 180.0;
+    final lat1 = a.latitude * math.pi / 180.0;
+    final lat2 = b.latitude * math.pi / 180.0;
+    final sinLat = math.sin(dLat / 2);
+    final sinLon = math.sin(dLon / 2);
+    final h = sinLat * sinLat +
+        math.cos(lat1) * math.cos(lat2) * sinLon * sinLon;
+    return 2 * earthRadius * math.asin(math.sqrt(h.clamp(0.0, 1.0)));
+  }
+
+  /// Calcule le cap (azimut en degrés `0..360`, 0 = Nord) de [from] vers [to].
+  static double computeBearingDegrees(LatLng from, LatLng to) {
+    if (from.latitude == to.latitude && from.longitude == to.longitude) {
+      return 0.0;
+    }
+    final lat1 = from.latitude * math.pi / 180.0;
+    final lat2 = to.latitude * math.pi / 180.0;
+    final dLon = (to.longitude - from.longitude) * math.pi / 180.0;
+    final y = math.sin(dLon) * math.cos(lat2);
+    final x = math.cos(lat1) * math.sin(lat2) -
+        math.sin(lat1) * math.cos(lat2) * math.cos(dLon);
+    final deg = math.atan2(y, x) * 180.0 / math.pi;
+    return (deg + 360.0) % 360.0;
+  }
+
+  /// Génère au Canvas les 4 sprites de véhicules en direct (`2x` ou `3x`),
+  /// orientés vers le Nord (`0°`) pour rotation native via `iconRotate`.
+  ///
+  /// Silhouette en goutte / flèche directionnelle avec chevron interne blanc :
+  /// visuellement distincte de la position utilisateur (rond vert) et des
+  /// badges de gares (carré / hexagone / cercle / losange).
+  static Future<Map<String, Uint8List>> buildLiveVehicleSprites({
+    ExplorerAmbience ambience = ExplorerAmbience.day,
+    ExplorerGraphicsQuality graphicsQuality = ExplorerGraphicsQuality.auto,
+    double devicePixelRatio = 2.0,
+  }) async {
+    final scale = badgePixelRatioFor(devicePixelRatio);
+    final economical = graphicsQuality == ExplorerGraphicsQuality.economical;
+    final configs = activeRenderableModeConfigs;
+
+    final sprites = <String, Uint8List>{};
+    for (final config in configs) {
+      final imageId = 'live_vehicle_${config.key}';
+      final cacheTag =
+          '${config.key}_${ambience.name}_${economical ? 'eco' : 'full'}';
+      sprites[imageId] = await _cachedSprite(
+        'live_vehicle',
+        cacheTag,
+        scale,
+        () => _renderLiveVehicleSprite(
+          color: config.color,
+          ambience: ambience,
+          economical: economical,
+          scale: scale,
+        ),
+      );
+    }
+    return sprites;
+  }
+
+  /// Enregistre les sprites véhicules live sur le style MapLibre courant.
+  Future<int> registerLiveVehicleIcons({
+    ExplorerAmbience ambience = ExplorerAmbience.day,
+    ExplorerGraphicsQuality graphicsQuality = ExplorerGraphicsQuality.auto,
+    double devicePixelRatio = 2.0,
+  }) async {
+    final sprites = await buildLiveVehicleSprites(
+      ambience: ambience,
+      graphicsQuality: graphicsQuality,
+      devicePixelRatio: devicePixelRatio,
+    );
+    for (final entry in sprites.entries) {
+      await addImage(entry.key, entry.value);
+    }
+    return sprites.length;
+  }
+
+  /// Synchronise la liste des véhicules en direct sans fuite de symboles (M-01) :
+  /// - véhicule déjà présent : mise à jour in-place (`updateSymbol`),
+  /// - nouveau véhicule : création (`addMarker`),
+  /// - véhicule disparu : suppression (`removeMarker`).
+  ///
+  /// Retourne le nombre de véhicules effectivement affichés.
+  Future<int> syncLiveVehicles(
+    List<LiveVehicleSnapshot> vehicles, {
+    double size = 0.72,
+  }) async {
+    final activeIds = <String>{};
+
+    for (final v in vehicles) {
+      final markerId = '$liveVehicleMarkerPrefix${v.id}';
+      final imageId = liveVehicleImageIdForMode(v.mode);
+      activeIds.add(markerId);
+
+      final existing = _symbols[markerId];
+      if (existing != null) {
+        await controller.updateSymbol(
+          existing,
+          SymbolOptions(
+            geometry: v.position,
+            iconImage: imageId,
+            iconRotate: v.bearing,
+            iconSize: size,
+          ),
+        );
+      } else {
+        await addMarker(
+          id: markerId,
+          position: v.position,
+          imageName: imageId,
+          size: size,
+          rotation: v.bearing,
+        );
+      }
+    }
+
+    final staleIds = _symbols.keys
+        .where(
+          (id) =>
+              id.startsWith(liveVehicleMarkerPrefix) && !activeIds.contains(id),
+        )
+        .toList(growable: false);
+    for (final staleId in staleIds) {
+      await removeMarker(staleId);
+    }
+
+    return activeIds.length;
+  }
+
+  static Future<Uint8List> _renderLiveVehicleSprite({
+    required Color color,
+    required ExplorerAmbience ambience,
+    required bool economical,
+    required int scale,
+  }) async {
+    final dim = (liveVehicleLogicalSize * scale).round();
+    final recorder = ui.PictureRecorder();
+    final canvas = Canvas(
+      recorder,
+      Rect.fromLTWH(0, 0, dim.toDouble(), dim.toDouble()),
+    );
+
+    final s = scale.toDouble();
+    final cx = dim / 2.0;
+    // Corps circulaire légèrement décalé vers le bas pour laisser la pointe Nord.
+    final bodyCy = dim * 0.56;
+    final radius = 9.2 * s;
+    final tipY = 2.6 * s;
+
+    // Silhouette en goutte / flèche orientée vers le Nord (0°).
+    final silhouette = Path()
+      ..moveTo(cx, tipY)
+      ..quadraticBezierTo(cx + radius * 0.92, bodyCy - radius * 0.82, cx + radius, bodyCy)
+      ..arcToPoint(
+        Offset(cx - radius, bodyCy),
+        radius: Radius.circular(radius),
+        clockwise: true,
+        largeArc: true,
+      )
+      ..quadraticBezierTo(cx - radius * 0.92, bodyCy - radius * 0.82, cx, tipY)
+      ..close();
+
+    // Ombre portée désactivée en mode Économe.
+    if (!economical) {
+      final shadowColor = switch (ambience) {
+        ExplorerAmbience.night => Colors.black.withValues(alpha: 0.55),
+        ExplorerAmbience.twilight => const Color(0xFF2B1B0E).withValues(alpha: 0.34),
+        ExplorerAmbience.day => Colors.black.withValues(alpha: 0.28),
+      };
+      canvas.save();
+      canvas.translate(0, 1.5 * s);
+      canvas.drawPath(
+        silhouette,
+        Paint()
+          ..color = shadowColor
+          ..maskFilter = MaskFilter.blur(BlurStyle.normal, 2.2 * s),
+      );
+      canvas.restore();
+    }
+
+    // Halo nocturne discret pour détacher les véhicules sur la carte sombre.
+    if (ambience == ExplorerAmbience.night && !economical) {
+      canvas.drawPath(
+        silhouette,
+        Paint()
+          ..color = color.withValues(alpha: 0.45)
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = 3.8 * s
+          ..strokeJoin = StrokeJoin.round,
+      );
+    }
+
+    // Fond coloré selon le mode de transport.
+    canvas.drawPath(silhouette, Paint()..color = color);
+
+    // Bordure contrastée adaptée à l'ambiance.
+    final borderColor = switch (ambience) {
+      ExplorerAmbience.twilight => const Color(0xFFFFF7EA),
+      ExplorerAmbience.night => const Color(0xFFF8FAFC),
+      ExplorerAmbience.day => Colors.white,
+    };
+    canvas.drawPath(
+      silhouette,
+      Paint()
+        ..color = borderColor
+        ..style = PaintingStyle.stroke
+        ..strokeWidth = 2.0 * s
+        ..strokeJoin = StrokeJoin.round,
+    );
+
+    // Chevron de navigation blanc pointant vers le Nord (lisible sans texte).
+    final chevron = Path()
+      ..moveTo(cx, bodyCy - radius * 0.62)
+      ..lineTo(cx + radius * 0.46, bodyCy + radius * 0.36)
+      ..lineTo(cx, bodyCy + radius * 0.10)
+      ..lineTo(cx - radius * 0.46, bodyCy + radius * 0.36)
+      ..close();
+    canvas.drawPath(chevron, Paint()..color = Colors.white);
+
+    final image = await recorder.endRecording().toImage(dim, dim);
+    try {
+      final data = await image.toByteData(format: ui.ImageByteFormat.png);
+      return data!.buffer.asUint8List();
+    } finally {
+      image.dispose();
+    }
+  }
+}
+
+/// Instantané normalisé d'un véhicule en direct prêt pour l'affichage carte.
+class LiveVehicleSnapshot {
+  const LiveVehicleSnapshot({
+    required this.id,
+    required this.position,
+    required this.bearing,
+    this.mode,
+  });
+
+  final String id;
+  final LatLng position;
+  final double bearing;
+  final String? mode;
 }

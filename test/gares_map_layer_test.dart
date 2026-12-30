@@ -1,3 +1,7 @@
+import 'dart:math' as math;
+import 'dart:typed_data';
+import 'dart:ui';
+
 import 'package:flutter_test/flutter_test.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:transit_ci/core/gares_map_layer.dart';
@@ -198,4 +202,96 @@ void main() {
       expect(geojson['features'], isEmpty);
     });
   });
+
+  group('GaresMapLayer.hitTest', () {
+    test('bascule sur queryRenderedFeatures(point) si la requête rect renvoie vide',
+        () async {
+      final fake = _HitTestFakeController(
+        rectResult: const [],
+        pointResult: const [
+          {
+            'geometry': {
+              'type': 'Point',
+              'coordinates': [-4.01, 5.35],
+            },
+            'properties': {
+              'nom': 'Carrefour la Vie',
+              'type': 'woroWoro',
+              'ligne': 'Cocody',
+              'prix': 300,
+              'terminus': 1,
+            },
+          },
+        ],
+      );
+      final layer = GaresMapLayer(fake);
+      await layer.install();
+
+      final hit = await layer.hitTest(const math.Point<double>(120, 240));
+      expect(hit, isNotNull);
+      expect(hit!.nom, 'Carrefour la Vie');
+      expect(hit.type, TransportType.woroWoro);
+      expect(fake.rectCalls, 1);
+      expect(fake.pointCalls, 1);
+      expect(fake.interactionFlags, [false, false, false, false]);
+    });
+  });
+}
+
+class _HitTestFakeController extends Fake implements MapLibreMapController {
+  _HitTestFakeController({
+    required this.rectResult,
+    required this.pointResult,
+  });
+
+  final List<dynamic> rectResult;
+  final List<dynamic> pointResult;
+  int rectCalls = 0;
+  int pointCalls = 0;
+  final List<bool> interactionFlags = [];
+
+  @override
+  Future<void> addImage(String name, Uint8List bytes, [bool sdf = false]) async {}
+
+  @override
+  Future<void> addGeoJsonSource(
+    String sourceId,
+    Map<String, dynamic> geojson, {
+    String? promoteId,
+  }) async {}
+
+  @override
+  Future<void> addSymbolLayer(
+    String sourceId,
+    String layerId,
+    SymbolLayerProperties properties, {
+    String? belowLayerId,
+    String? sourceLayer,
+    double? minzoom,
+    double? maxzoom,
+    dynamic filter,
+    bool enableInteraction = true,
+  }) async {
+    interactionFlags.add(enableInteraction);
+  }
+
+  @override
+  Future<List<dynamic>> queryRenderedFeaturesInRect(
+    Rect rect,
+    List<String> layerIds,
+    String? filter,
+  ) async {
+    rectCalls++;
+    return rectResult;
+  }
+
+  @override
+  Future<List<dynamic>> queryRenderedFeatures(
+    math.Point<double> point,
+    List<String> layerIds,
+    List<Object>? filter,
+  ) async {
+    pointCalls++;
+    return pointResult;
+  }
 }

@@ -11,6 +11,8 @@ class HomeHeader extends StatelessWidget {
     required this.onAmbienceModeChanged,
     this.isOffline = false,
     this.lastSync,
+    this.liveVehicleCount = 0,
+    this.graphicsQuality = ExplorerGraphicsQuality.auto,
   });
 
   final ExplorerAmbienceMode ambienceMode;
@@ -24,6 +26,12 @@ class HomeHeader extends StatelessWidget {
 
   /// Date de la dernière synchronisation réseau réussie, si connue.
   final DateTime? lastSync;
+
+  /// Nombre de véhicules actifs en direct sur la carte (`0` = badge masqué).
+  final int liveVehicleCount;
+
+  /// Qualité graphique courante (en `economical`, le point LIVE reste statique).
+  final ExplorerGraphicsQuality graphicsQuality;
 
   @override
   Widget build(BuildContext context) {
@@ -73,11 +81,146 @@ class HomeHeader extends StatelessWidget {
             ),
           ],
         ),
-        if (isOffline) ...[
+        if (isOffline || liveVehicleCount > 0) ...[
           const SizedBox(height: 6),
-          _OfflineBadge(isNight: isNight, lastSync: lastSync),
+          Wrap(
+            spacing: 8,
+            runSpacing: 6,
+            crossAxisAlignment: WrapCrossAlignment.center,
+            children: [
+              if (liveVehicleCount > 0)
+                _LiveVehiclesBadge(
+                  count: liveVehicleCount,
+                  resolvedAmbience: resolvedAmbience,
+                  animate:
+                      graphicsQuality != ExplorerGraphicsQuality.economical,
+                ),
+              if (isOffline) _OfflineBadge(isNight: isNight, lastSync: lastSync),
+            ],
+          ),
         ],
       ],
+    );
+  }
+}
+
+class _LiveVehiclesBadge extends StatefulWidget {
+  const _LiveVehiclesBadge({
+    required this.count,
+    required this.resolvedAmbience,
+    required this.animate,
+  });
+
+  final int count;
+  final ExplorerAmbience resolvedAmbience;
+  final bool animate;
+
+  @override
+  State<_LiveVehiclesBadge> createState() => _LiveVehiclesBadgeState();
+}
+
+class _LiveVehiclesBadgeState extends State<_LiveVehiclesBadge>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _pulseController;
+
+  @override
+  void initState() {
+    super.initState();
+    _pulseController = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 1400),
+      value: 1.0,
+    );
+    _syncAnimation();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LiveVehiclesBadge oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.animate != widget.animate) {
+      _syncAnimation();
+    }
+  }
+
+  void _syncAnimation() {
+    if (widget.animate) {
+      if (!_pulseController.isAnimating) {
+        _pulseController.repeat(reverse: true);
+      }
+    } else {
+      _pulseController.stop();
+      _pulseController.value = 1.0;
+    }
+  }
+
+  @override
+  void dispose() {
+    _pulseController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final isNight = widget.resolvedAmbience == ExplorerAmbience.night;
+    final isTwilight = widget.resolvedAmbience == ExplorerAmbience.twilight;
+    final bgColor = isNight
+        ? const Color(0xCC0D2322)
+        : (isTwilight
+            ? const Color(0xEEFFF5E6)
+            : Colors.white.withValues(alpha: 0.94));
+    final borderColor = isNight
+        ? const Color(0xFF00C896).withValues(alpha: 0.65)
+        : const Color(0xFF00A67E).withValues(alpha: 0.55);
+    final textColor = isNight
+        ? const Color(0xFF8EF5D8)
+        : const Color(0xFF046C55);
+
+    const dotBase = SizedBox(
+      width: 8,
+      height: 8,
+      child: DecoratedBox(
+        decoration: BoxDecoration(
+          color: Color(0xFF00C896),
+          shape: BoxShape.circle,
+        ),
+      ),
+    );
+
+    final dot = widget.animate
+        ? FadeTransition(
+            opacity: Tween<double>(begin: 0.35, end: 1.0)
+                .animate(_pulseController),
+            child: dotBase,
+          )
+        : dotBase;
+
+    return Semantics(
+      label: '${widget.count} véhicules en direct sur la carte',
+      child: Container(
+        key: const ValueKey('home-live-vehicles-badge'),
+        padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(20),
+          border: Border.all(color: borderColor),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            dot,
+            const SizedBox(width: 6),
+            Text(
+              'LIVE · ${widget.count}',
+              style: TextStyle(
+                color: textColor,
+                fontSize: 11,
+                fontWeight: FontWeight.w800,
+                letterSpacing: 0.4,
+              ),
+            ),
+          ],
+        ),
+      ),
     );
   }
 }
