@@ -13,9 +13,11 @@ import {
 } from '../functions/_shared/security.ts';
 import {
   ALLOWED_GEMINI_MODELS,
+  FALLBACK_GEMINI_MODEL,
   GEMINI_DAILY_GLOBAL_LIMIT,
   GEMINI_DAILY_IP_LIMIT,
   GEMINI_IP_LIMIT_PER_MIN,
+  GEMINI_TOTAL_BUDGET_MS,
   handleRequest as handleGeminiRequest,
 } from '../functions/gemini-proxy/index.ts';
 import {
@@ -487,5 +489,172 @@ describe('Chantier 1b — Sécurité Edge Functions', () => {
         g.Deno = previousDeno;
       }
     }
+  });
+
+  it('gemini-proxy : 503 puis succès sur le même modèle (1 seul réessai, quotas comptés une fois)', async () => {
+    const quotaCalls: string[] = [];
+    const calledModels: string[] = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/rpc/check_and_increment_rate_limit')) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        quotaCalls.push(String(body.p_endpoint));
+        return new Response('true', { status: 200 });
+      }
+      const match = /\/models\/([^:]+):generateContent/.exec(url);
+      calledModels.push(match ? decodeURIComponent(match[1]) : 'unknown');
+      if (calledModels.length === 1) {
+        return new Response(
+          JSON.stringify({ error: { status: 'UNAVAILABLE' } }),
+          { status: 503, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ text: 'Prends le bus 28.' }] },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const req = new Request('https://edge.local/gemini-proxy', {
+      method: 'POST',
+      headers: {
+        apikey: TEST_PROJECT_KEY,
+        'cf-connecting-ip': '196.47.20.1',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(makeGeminiBody({ model: 'gemini-flash-latest' })),
+    });
+    const res = await handleGeminiRequest(req, fetchMock, 0);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: 'Prends le bus 28.' });
+    assert.deepEqual(calledModels, ['gemini-flash-latest', 'gemini-flash-latest']);
+    assert.deepEqual(quotaCalls, ['gemini:ip', 'gemini:ip_daily', 'gemini:daily']);
+    assert.ok(GEMINI_TOTAL_BUDGET_MS < 42_000, 'Le budget serveur doit rester sous le timeout app (42 s)');
+  });
+
+  it('gemini-proxy : deux 503 puis repli sur gemini-3.5-flash-lite sans recompter les quotas', async () => {
+    const quotaCalls: string[] = [];
+    const calledModels: string[] = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/rpc/check_and_increment_rate_limit')) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        quotaCalls.push(String(body.p_endpoint));
+        return new Response('true', { status: 200 });
+      }
+      const match = /\/models\/([^:]+):generateContent/.exec(url);
+      calledModels.push(match ? decodeURIComponent(match[1]) : 'unknown');
+      if (calledModels.length <= 2) {
+        return new Response(
+          JSON.stringify({ error: { status: 'UNAVAILABLE' } }),
+          { status: 503, headers: { 'content-type': 'application/json' } },
+        );
+      }
+      return new Response(
+        JSON.stringify({
+          candidates: [
+            {
+              finishReason: 'STOP',
+              content: { parts: [{ text: 'Réponse via repli léger.' }] },
+            },
+          ],
+        }),
+        { status: 200, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const req = new Request('https://edge.local/gemini-proxy', {
+      method: 'POST',
+      headers: {
+        apikey: TEST_PROJECT_KEY,
+        'cf-connecting-ip': '196.47.20.2',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(makeGeminiBody({ model: 'gemini-flash-latest' })),
+    });
+    const res = await handleGeminiRequest(req, fetchMock, 0);
+    assert.equal(res.status, 200);
+    assert.deepEqual(await res.json(), { text: 'Réponse via repli léger.' });
+    assert.deepEqual(calledModels, [
+      'gemini-flash-latest',
+      'gemini-flash-latest',
+      FALLBACK_GEMINI_MODEL,
+    ]);
+    assert.deepEqual(quotaCalls, ['gemini:ip', 'gemini:ip_daily', 'gemini:daily']);
+  });
+
+  it('gemini-proxy : erreur 400 Google s\'arrête immédiatement sans réessai ni repli', async () => {
+    const calledModels: string[] = [];
+    const fetchMock: typeof fetch = async (input) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/rpc/check_and_increment_rate_limit')) {
+        return new Response('true', { status: 200 });
+      }
+      const match = /\/models\/([^:]+):generateContent/.exec(url);
+      calledModels.push(match ? decodeURIComponent(match[1]) : 'unknown');
+      return new Response(
+        JSON.stringify({ error: { status: 'INVALID_ARGUMENT' } }),
+        { status: 400, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const req = new Request('https://edge.local/gemini-proxy', {
+      method: 'POST',
+      headers: {
+        apikey: TEST_PROJECT_KEY,
+        'cf-connecting-ip': '196.47.20.3',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(makeGeminiBody({ model: 'gemini-flash-latest' })),
+    });
+    const res = await handleGeminiRequest(req, fetchMock, 0);
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), { error: 'provider_unavailable' });
+    assert.deepEqual(calledModels, ['gemini-flash-latest']);
+  });
+
+  it('gemini-proxy : tout en 503 renvoie une erreur 502 propre après 1 réessai + 1 repli', async () => {
+    const quotaCalls: string[] = [];
+    const calledModels: string[] = [];
+    const fetchMock: typeof fetch = async (input, init) => {
+      const url = String(input);
+      if (url.includes('/rest/v1/rpc/check_and_increment_rate_limit')) {
+        const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+        quotaCalls.push(String(body.p_endpoint));
+        return new Response('true', { status: 200 });
+      }
+      const match = /\/models\/([^:]+):generateContent/.exec(url);
+      calledModels.push(match ? decodeURIComponent(match[1]) : 'unknown');
+      return new Response(
+        JSON.stringify({ error: { status: 'UNAVAILABLE' } }),
+        { status: 503, headers: { 'content-type': 'application/json' } },
+      );
+    };
+
+    const req = new Request('https://edge.local/gemini-proxy', {
+      method: 'POST',
+      headers: {
+        apikey: TEST_PROJECT_KEY,
+        'cf-connecting-ip': '196.47.20.4',
+        'content-type': 'application/json',
+      },
+      body: JSON.stringify(makeGeminiBody({ model: 'gemini-flash-latest' })),
+    });
+    const res = await handleGeminiRequest(req, fetchMock, 0);
+    assert.equal(res.status, 502);
+    assert.deepEqual(await res.json(), { error: 'provider_unavailable' });
+    assert.deepEqual(calledModels, [
+      'gemini-flash-latest',
+      'gemini-flash-latest',
+      FALLBACK_GEMINI_MODEL,
+    ]);
+    assert.deepEqual(quotaCalls, ['gemini:ip', 'gemini:ip_daily', 'gemini:daily']);
   });
 });
