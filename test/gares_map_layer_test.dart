@@ -48,6 +48,7 @@ void main() {
       expect(gareNord.single.prix, 200);
       expect(gareNord.single.ligneNom, contains('Ligne A'));
       expect(gareNord.single.ligneNom, contains('Ligne B'));
+      expect(gareNord.single.ligneIds, containsAll(['A', 'B']));
       expect(items.length, 3);
     });
 
@@ -91,6 +92,7 @@ void main() {
         ligneNom: 'Ligne 1',
         prix: 250,
         estTerminus: true,
+        ligneIds: const ['sotra_1_A', 'sotra_1_R'],
       );
 
       final geojson = GaresMapLayer.construireGeoJson([item]);
@@ -109,6 +111,7 @@ void main() {
         'nom': 'Gare Test',
         'type': 'sotra',
         'ligne': 'Ligne 1',
+        'ligneIds': 'sotra_1_A|sotra_1_R',
         'prix': 250,
         'terminus': 1,
         'community': 0,
@@ -218,6 +221,7 @@ void main() {
               'nom': 'Carrefour la Vie',
               'type': 'woroWoro',
               'ligne': 'Cocody',
+              'ligneIds': 'route-1_A|route-1_R|route-2_A',
               'prix': 300,
               'terminus': 1,
             },
@@ -231,6 +235,7 @@ void main() {
       expect(hit, isNotNull);
       expect(hit!.nom, 'Carrefour la Vie');
       expect(hit.type, TransportType.woroWoro);
+      expect(hit.ligneIds, ['route-1_A', 'route-1_R', 'route-2_A']);
       expect(fake.rectCalls, 1);
       expect(fake.pointCalls, 1);
       expect(fake.interactionFlags, [false, false, false, false]);

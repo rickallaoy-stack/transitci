@@ -371,7 +371,8 @@ class GaresMapLayer {
         .map(
           (e) =>
               '${e.id}\u0001${e.nom}\u0001${e.type.name}\u0001'
-              '${e.prix}\u0001${e.ligneNom}\u0001${e.estTerminus ? 1 : 0}',
+              '${e.prix}\u0001${e.ligneNom}\u0001${e.estTerminus ? 1 : 0}\u0001'
+              '${e.ligneIds.join(',')}',
         )
         .join('\u0002');
     final commSig = arretsSignales
@@ -456,6 +457,7 @@ class GaresMapLayer {
     );
 
     final terminus = properties['terminus'];
+    final ligneIds = _parseLigneIds(properties['ligneIds']);
     return ArretClusterItem(
       position: LatLng(lat, lon),
       nom: properties['nom']?.toString() ?? 'Gare',
@@ -463,7 +465,25 @@ class GaresMapLayer {
       ligneNom: properties['ligne']?.toString() ?? '',
       prix: (properties['prix'] as num?)?.toInt() ?? 0,
       estTerminus: terminus == 1 || terminus == true || terminus == '1',
+      ligneIds: ligneIds,
     );
+  }
+
+  static List<String> _parseLigneIds(dynamic raw) {
+    if (raw == null) return const [];
+    if (raw is List) {
+      return raw
+          .map((e) => e?.toString().trim() ?? '')
+          .where((e) => e.isNotEmpty)
+          .toList(growable: false);
+    }
+    final text = raw.toString().trim();
+    if (text.isEmpty) return const [];
+    return text
+        .split('|')
+        .map((e) => e.trim())
+        .where((e) => e.isNotEmpty)
+        .toList(growable: false);
   }
 
   static Map<String, dynamic> _collectionVide() => <String, dynamic>{
@@ -491,6 +511,7 @@ class GaresMapLayer {
           'nom': item.nom,
           'type': mode,
           'ligne': item.ligneNom,
+          'ligneIds': item.ligneIds.join('|'),
           'prix': item.prix,
           'terminus': item.estTerminus ? 1 : 0,
           'community': 0,

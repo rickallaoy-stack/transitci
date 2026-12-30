@@ -17,13 +17,16 @@ class ArretClusterItem {
     required this.ligneNom,
     required this.prix,
     this.estTerminus = false,
-  }) : _position = position;
+    List<String> ligneIds = const [],
+  }) : _position = position,
+       ligneIds = List<String>.unmodifiable(ligneIds);
 
   final String nom;
   final TransportType type;
   final String ligneNom;
   final int prix;
   final bool estTerminus;
+  final List<String> ligneIds;
   final LatLng _position;
 
   LatLng get location => _position;
@@ -119,10 +122,11 @@ class ClusterService {
       required String nom,
       required TransportType type,
       required String ligne,
+      String ligneId = '',
       required int prix,
       required bool terminus,
+      bool seulementSiExistante = false,
     }) {
-      if (parCle.length >= _maxItemsCarte) return;
       if (!_positionValide(latitude, longitude)) return;
 
       final libelle = nom.trim().isEmpty ? 'Gare' : nom.trim();
@@ -134,16 +138,23 @@ class ClusterService {
           '${longitude.toStringAsFixed(3)}';
       final existante = parCle[cle];
       if (existante == null) {
+        if (seulementSiExistante || parCle.length >= _maxItemsCarte) return;
         parCle[cle] = _GareAccumulee(
           position: LatLng(latitude, longitude),
           nom: libelle,
           type: type,
           ligne: ligne,
+          ligneId: ligneId,
           prix: prix,
           estTerminus: terminus,
         );
       } else {
-        existante.fusionner(ligne: ligne, prix: prix, terminus: terminus);
+        existante.fusionner(
+          ligne: ligne,
+          ligneId: ligneId,
+          prix: prix,
+          terminus: terminus,
+        );
       }
     }
 
@@ -180,6 +191,7 @@ class ClusterService {
         nom: ligne.terminusDepart.nom,
         type: ligne.type,
         ligne: ligne.nom,
+        ligneId: ligne.id,
         prix: ligne.prix,
         terminus: true,
       );
@@ -189,6 +201,7 @@ class ClusterService {
         nom: ligne.terminusArrivee.nom,
         type: ligne.type,
         ligne: ligne.nom,
+        ligneId: ligne.id,
         prix: ligne.prix,
         terminus: true,
       );
@@ -200,8 +213,31 @@ class ClusterService {
           nom: arret.nom,
           type: ligne.type,
           ligne: ligne.nom,
+          ligneId: ligne.id,
           prix: ligne.prix,
           terminus: false,
+        );
+      }
+    }
+
+    // Enrichit les ligneIds des gares déjà retenues avec le reste du réseau
+    // sans ajouter de nouveaux points sur la carte.
+    final idsDejaParcourues = {for (final l in lignesEquilibrees) l.id};
+    for (final ligne in lignes) {
+      if (idsDejaParcourues.contains(ligne.id)) continue;
+      for (final arret in ligne.tousLesArrets) {
+        ajouter(
+          latitude: arret.latitude,
+          longitude: arret.longitude,
+          nom: arret.nom,
+          type: ligne.type,
+          ligne: ligne.nom,
+          ligneId: ligne.id,
+          prix: ligne.prix,
+          terminus:
+              identical(arret, ligne.terminusDepart) ||
+              identical(arret, ligne.terminusArrivee),
+          seulementSiExistante: true,
         );
       }
     }
@@ -214,6 +250,10 @@ class ClusterService {
           nom: arret['nom']?.toString() ?? 'Arrêt',
           type: TransportType.sotra,
           ligne: arret['ligne']?.toString() ?? '',
+          ligneId:
+              arret['ligneId']?.toString() ??
+              arret['id']?.toString() ??
+              '',
           prix: int.tryParse(arret['prix']?.toString() ?? '') ?? 200,
           terminus: false,
         );
@@ -278,23 +318,28 @@ class _GareAccumulee {
     required this.nom,
     required this.type,
     required String ligne,
+    required String ligneId,
     required this.prix,
     required this.estTerminus,
-  }) : lignes = <String>{if (ligne.isNotEmpty) ligne};
+  }) : lignes = <String>{if (ligne.isNotEmpty) ligne},
+       ligneIds = <String>{if (ligneId.isNotEmpty) ligneId};
 
   final LatLng position;
   final String nom;
   final TransportType type;
   final Set<String> lignes;
+  final Set<String> ligneIds;
   int prix;
   bool estTerminus;
 
   void fusionner({
     required String ligne,
+    required String ligneId,
     required int prix,
     required bool terminus,
   }) {
     if (ligne.isNotEmpty && lignes.length < 4) lignes.add(ligne);
+    if (ligneId.isNotEmpty) ligneIds.add(ligneId);
     if (prix > 0 && (this.prix <= 0 || prix < this.prix)) this.prix = prix;
     estTerminus = estTerminus || terminus;
   }
@@ -306,5 +351,6 @@ class _GareAccumulee {
     ligneNom: lignes.isEmpty ? '' : lignes.join(' · '),
     prix: prix,
     estTerminus: estTerminus,
+    ligneIds: ligneIds.toList(growable: false),
   );
 }

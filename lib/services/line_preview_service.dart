@@ -22,9 +22,74 @@ class ArretPrincipalPreview {
   /// passant par ce nœud d'arrêt.
   final int nbLignes;
 
-  /// Libellé factuel strict (`"1 ligne"` ou `"N lignes"`, jamais « affluence »).
+  /// Libellé factuel strict (`"1 ligne à moins de 200 m"` ou
+  /// `"N lignes à moins de 200 m"`, jamais « affluence »).
   String get libelleCorrespondances =>
-      nbLignes <= 1 ? '1 ligne' : '$nbLignes lignes';
+      LinePreviewService.libelleNombreLignes(nbLignes);
+}
+
+/// Regroupe les sens aller et retour d'une même route ([Ligne.routeKey])
+/// desservant une gare.
+class RouteDirectionGroup {
+  const RouteDirectionGroup({
+    required this.routeKey,
+    required this.lignes,
+    this.aller,
+    this.retour,
+  });
+
+  final String routeKey;
+
+  /// Toutes les directions connues pour cette route (en général 1 ou 2).
+  final List<Ligne> lignes;
+  final Ligne? aller;
+  final Ligne? retour;
+
+  /// Direction affichée par défaut : préfère une direction dont le tracé est
+  /// exploitable, puis l'aller, sinon la première disponible.
+  Ligne get principale {
+    if (aller != null && LinePreviewService.aTraceExploitable(aller!)) {
+      return aller!;
+    }
+    if (retour != null && LinePreviewService.aTraceExploitable(retour!)) {
+      return retour!;
+    }
+    return aller ?? retour ?? lignes.first;
+  }
+
+  /// Vrai si les deux sens (aller et retour) sont présents pour cette route.
+  bool get aAllerEtRetour => aller != null && retour != null;
+
+  /// Vrai si au moins une direction de cette route dispose d'un tracé
+  /// exploitable pour « Voir le trajet ».
+  bool get aTraceExploitable =>
+      lignes.any(LinePreviewService.aTraceExploitable);
+
+  /// Courte explication affichée quand la route est désactivée, ou `null`.
+  String? get raisonIndisponible => aTraceExploitable
+      ? null
+      : LinePreviewService.raisonTraceIndisponible(principale);
+
+  TransportType get type => principale.type;
+  int get prix => principale.prix;
+  String get nomAffiche => principale.nom;
+
+  /// Texte de recherche normalisé (nom, terminus et mode).
+  String get texteRechercheNormalise {
+    final buffer = StringBuffer(nomAffiche)
+      ..write(' ')
+      ..write(principale.terminusDepart.nom)
+      ..write(' ')
+      ..write(principale.terminusArrivee.nom)
+      ..write(' ')
+      ..write(LinePreviewService.libelleMode(type));
+    if (retour != null) {
+      buffer
+        ..write(' ')
+        ..write(retour!.nom);
+    }
+    return LinePreviewService.normaliserRecherche(buffer.toString());
+  }
 }
 
 /// Service pur (sans dépendance UI ni carte) pour préparer l'aperçu d'une ligne :
@@ -38,6 +103,145 @@ class LinePreviewService {
   /// Distance minimale entre deux terminus pour accepter un repli sans arrêts
   /// intermédiaires (en dessous de 300 m, les coordonnées sont suspectes).
   static const double distanceMinTerminusMetres = 300.0;
+
+  /// Libellé factuel strict (`"1 ligne à moins de 200 m"` ou
+  /// `"N lignes à moins de 200 m"`, jamais « affluence »).
+  static String libelleNombreLignes(int nbLignes) => nbLignes <= 1
+      ? '1 ligne à moins de 200 m'
+      : '$nbLignes lignes à moins de 200 m';
+
+  /// Libellé lisible du mode de transport.
+  static String libelleMode(TransportType type) => switch (type) {
+    TransportType.sotra => 'SOTRA',
+    TransportType.gbaka => 'Gbaka',
+    TransportType.woroWoro => 'Woro-Woro',
+    TransportType.yango => 'Transport',
+  };
+
+  /// Normalise une chaîne pour une recherche tolérante aux accents et à la casse.
+  static String normaliserRecherche(String valeur) {
+    const remplacements = <String, String>{
+      'à': 'a',
+      'â': 'a',
+      'ä': 'a',
+      'á': 'a',
+      'é': 'e',
+      'è': 'e',
+      'ê': 'e',
+      'ë': 'e',
+      'î': 'i',
+      'ï': 'i',
+      'í': 'i',
+      'ô': 'o',
+      'ö': 'o',
+      'ó': 'o',
+      'ù': 'u',
+      'û': 'u',
+      'ü': 'u',
+      'ú': 'u',
+      'ç': 'c',
+      'œ': 'oe',
+      'æ': 'ae',
+    };
+    final lower = valeur.toLowerCase();
+    final out = StringBuffer();
+    for (var i = 0; i < lower.length; i++) {
+      final ch = lower[i];
+      out.write(remplacements[ch] ?? ch);
+    }
+    return out.toString().replaceAll(RegExp(r'\s+'), ' ').trim();
+  }
+
+  /// Regroupe par [Ligne.routeKey] (aller et retour réunis) toutes les routes
+  /// desservant une gare donnée :
+  /// - lignes explicitement liées par [ligneIds] (transportés via GeoJSON),
+  /// - plus toute ligne de [toutesLesLignes] ayant au moins un arrêt à moins
+  ///   de [rayonMetres] (200 m par défaut) de ([latitude], [longitude]).
+  ///
+  /// Les routes avec tracé exploitable sont triées en premier, puis par ordre
+  /// alphabétique du nom.
+  static List<RouteDirectionGroup> regrouperRoutesPourGare({
+    required double latitude,
+    required double longitude,
+    required List<Ligne> toutesLesLignes,
+    List<String> ligneIds = const [],
+    double rayonMetres = 200.0,
+  }) {
+    if (toutesLesLignes.isEmpty) return const [];
+
+    final idsCibles = ligneIds
+        .map((id) => id.trim())
+        .where((id) => id.isNotEmpty)
+        .toSet();
+
+    // Indexe toutes les directions par routeKey pour regrouper A + R.
+    final parRouteKey = <String, List<Ligne>>{};
+    for (final ligne in toutesLesLignes) {
+      parRouteKey.putIfAbsent(ligne.routeKey, () => <Ligne>[]).add(ligne);
+    }
+
+    final routeKeysRetenues = <String>{};
+    for (final ligne in toutesLesLignes) {
+      if (routeKeysRetenues.contains(ligne.routeKey)) continue;
+
+      if (idsCibles.contains(ligne.id)) {
+        routeKeysRetenues.add(ligne.routeKey);
+        continue;
+      }
+
+      for (final arret in ligne.tousLesArrets) {
+        if (distanceMetres(
+              latitude,
+              longitude,
+              arret.latitude,
+              arret.longitude,
+            ) <=
+            rayonMetres) {
+          routeKeysRetenues.add(ligne.routeKey);
+          break;
+        }
+      }
+    }
+
+    final groupes = <RouteDirectionGroup>[];
+    for (final routeKey in routeKeysRetenues) {
+      final directions = parRouteKey[routeKey];
+      if (directions == null || directions.isEmpty) continue;
+
+      Ligne? aller;
+      Ligne? retour;
+      for (final d in directions) {
+        if (d.id.endsWith('_A')) {
+          aller ??= d;
+        } else if (d.id.endsWith('_R')) {
+          retour ??= d;
+        }
+      }
+      if (aller == null && retour == null && directions.length >= 2) {
+        aller = directions[0];
+        retour = directions[1];
+      }
+
+      groupes.add(
+        RouteDirectionGroup(
+          routeKey: routeKey,
+          lignes: List<Ligne>.unmodifiable(directions),
+          aller: aller,
+          retour: retour,
+        ),
+      );
+    }
+
+    groupes.sort((a, b) {
+      if (a.aTraceExploitable != b.aTraceExploitable) {
+        return a.aTraceExploitable ? -1 : 1;
+      }
+      return normaliserRecherche(a.nomAffiche)
+          .compareTo(normaliserRecherche(b.nomAffiche));
+    });
+
+    return List<RouteDirectionGroup>.unmodifiable(groupes);
+  }
 
   /// Retourne `true` si la ligne dispose d'un tracé exploitable pour « Voir le trajet ».
   static bool aTraceExploitable(Ligne ligne) =>

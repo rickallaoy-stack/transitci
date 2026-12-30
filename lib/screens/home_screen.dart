@@ -5,6 +5,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:maplibre_gl/maplibre_gl.dart';
 import 'package:geolocator/geolocator.dart';
+import 'home/gare_route_picker_sheet.dart';
 import 'home/home_bottom_panel.dart';
 import 'home/home_header.dart';
 import 'home/home_map_controls.dart';
@@ -23,6 +24,7 @@ import '../services/routing_service.dart';
 import '../services/settings_service.dart';
 import '../services/crowdsourcing_service.dart';
 import '../services/guide_service.dart';
+import '../services/line_preview_service.dart';
 import '../data/lignes_mock.dart';
 import '../models/gare.dart';
 import '../models/ligne.dart';
@@ -513,6 +515,7 @@ class _HomeScreenState extends State<HomeScreen>
       'longitude': l['lon_depart'] ?? l['longitude'],
       'nom': '${l['nom']} — ${l['terminus_depart']}',
       'ligne': l['nom'],
+      'ligneId': l['id']?.toString() ?? '',
       'prix': l['prix'] ?? 200,
     }).toList();
 
@@ -1195,16 +1198,30 @@ if (_lastPositionUpdate != null &&
   void _showGareBottomSheet(ArretClusterItem item) {
     final color = switch (item.type) {
       TransportType.woroWoro => const Color(0xFFFF6B2B),
-      TransportType.gbaka    => const Color(0xFF4CAF50),
+      TransportType.gbaka    => const Color(0xFF00C896),
       TransportType.sotra    => const Color(0xFF2196F3),
-      TransportType.yango    => const Color(0xFFFFEB3B),
+      TransportType.yango    => const Color(0xFF607D8B),
     };
     final icon = switch (item.type) {
       TransportType.sotra    => Icons.directions_bus_rounded,
       TransportType.woroWoro => Icons.local_taxi_rounded,
       TransportType.gbaka    => Icons.airport_shuttle_rounded,
-      TransportType.yango    => Icons.car_rental_rounded,
+      TransportType.yango    => Icons.commute_rounded,
     };
+
+    final routes = LinePreviewService.regrouperRoutesPourGare(
+      latitude: item.location.latitude,
+      longitude: item.location.longitude,
+      ligneIds: item.ligneIds,
+      toutesLesLignes: _lignesActives,
+    );
+    final auMoinsUnTrace = routes.any((r) => r.aTraceExploitable);
+    final raisonDesactive = auMoinsUnTrace
+        ? null
+        : (routes.isNotEmpty
+              ? (routes.first.raisonIndisponible ??
+                    'Tracé détaillé non disponible pour cet arrêt.')
+              : 'Tracé détaillé non disponible pour cet arrêt.');
 
     showModalBottomSheet(
       context: context,
@@ -1221,6 +1238,7 @@ if (_lastPositionUpdate != null &&
         ),
         child: Column(
           mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Center(child: Container(
               width: 36, height: 4,
@@ -1249,13 +1267,28 @@ if (_lastPositionUpdate != null &&
                       fontSize: 16, fontWeight: FontWeight.w800,
                     ),
                   ),
-                  Text(item.ligneNom,
-                    style: TextStyle(
-                      color: color, fontSize: 12, fontWeight: FontWeight.w600,
+                  if (item.ligneNom.isNotEmpty)
+                    Text(item.ligneNom,
+                      maxLines: 2,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: color, fontSize: 12, fontWeight: FontWeight.w600,
+                      ),
                     ),
-                  ),
+                  if (routes.isNotEmpty) ...[
+                    const SizedBox(height: 4),
+                    Text(
+                      LinePreviewService.libelleNombreLignes(routes.length),
+                      style: TextStyle(
+                        color: _isNight ? Colors.white60 : const Color(0xFF667085),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ],
                 ],
               )),
+              const SizedBox(width: 8),
               Container(
                 padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
                 decoration: BoxDecoration(
@@ -1270,45 +1303,157 @@ if (_lastPositionUpdate != null &&
               ),
             ]),
             const SizedBox(height: 20),
-            GestureDetector(
-              onTap: () {
-                Navigator.pop(context);
-                _onDestinationSubmitted(
-                  item.nom,
-                  item.location.latitude,
-                  item.location.longitude,
-                );
-              },
-              child: Container(
-                width: double.infinity,
-                padding: const EdgeInsets.symmetric(vertical: 15),
-                decoration: BoxDecoration(
-                  gradient: LinearGradient(
-                    colors: [color, color.withValues(alpha: 0.7)],
-                  ),
-                  borderRadius: BorderRadius.circular(14),
-                  boxShadow: [BoxShadow(
-                    color: color.withValues(alpha: 0.35),
-                    blurRadius: 16, offset: const Offset(0, 6),
-                  )],
-                ),
-                child: const Row(
-                  mainAxisAlignment: MainAxisAlignment.center,
-                  children: [
-                    Icon(Icons.navigation_rounded, color: Colors.white, size: 18),
-                    SizedBox(width: 8),
-                    Text('Aller ici',
-                      style: TextStyle(
-                        color: Colors.white,
-                        fontWeight: FontWeight.w700, fontSize: 15,
+            Row(
+              children: [
+                Expanded(
+                  child: GestureDetector(
+                    onTap: () {
+                      Navigator.pop(context);
+                      _onDestinationSubmitted(
+                        item.nom,
+                        item.location.latitude,
+                        item.location.longitude,
+                      );
+                    },
+                    child: Container(
+                      padding: const EdgeInsets.symmetric(vertical: 15),
+                      decoration: BoxDecoration(
+                        gradient: LinearGradient(
+                          colors: [color, color.withValues(alpha: 0.75)],
+                        ),
+                        borderRadius: BorderRadius.circular(14),
+                        boxShadow: [BoxShadow(
+                          color: color.withValues(alpha: 0.30),
+                          blurRadius: 14, offset: const Offset(0, 5),
+                        )],
+                      ),
+                      child: const Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
+                          Icon(Icons.navigation_rounded, color: Colors.white, size: 18),
+                          SizedBox(width: 6),
+                          Text('Aller ici',
+                            style: TextStyle(
+                              color: Colors.white,
+                              fontWeight: FontWeight.w700, fontSize: 14,
+                            ),
+                          ),
+                        ],
                       ),
                     ),
-                  ],
+                  ),
                 ),
-              ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: OutlinedButton.icon(
+                    onPressed: auMoinsUnTrace
+                        ? () {
+                            Navigator.pop(context);
+                            _ouvrirVoirLeTrajetDepuisGare(item, routes);
+                          }
+                        : null,
+                    icon: const Icon(Icons.route_rounded, size: 18),
+                    label: const Text(
+                      'Voir le trajet',
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        fontWeight: FontWeight.w700,
+                        fontSize: 14,
+                      ),
+                    ),
+                    style: OutlinedButton.styleFrom(
+                      foregroundColor: color,
+                      disabledForegroundColor:
+                          _isNight ? Colors.white38 : Colors.black38,
+                      side: BorderSide(
+                        color: auMoinsUnTrace
+                            ? color.withValues(alpha: 0.65)
+                            : (_isNight ? Colors.white12 : Colors.black12),
+                        width: 1.4,
+                      ),
+                      padding: const EdgeInsets.symmetric(
+                        vertical: 15,
+                        horizontal: 10,
+                      ),
+                      shape: RoundedRectangleBorder(
+                        borderRadius: BorderRadius.circular(14),
+                      ),
+                    ),
+                  ),
+                ),
+              ],
             ),
+            if (raisonDesactive != null) ...[
+              const SizedBox(height: 10),
+              Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Icon(
+                    Icons.info_outline_rounded,
+                    size: 15,
+                    color: _isNight
+                        ? const Color(0xFFFFB74D)
+                        : const Color(0xFFB54708),
+                  ),
+                  const SizedBox(width: 6),
+                  Expanded(
+                    child: Text(
+                      raisonDesactive,
+                      style: TextStyle(
+                        color: _isNight
+                            ? const Color(0xFFFFB74D)
+                            : const Color(0xFFB54708),
+                        fontSize: 12,
+                        fontWeight: FontWeight.w600,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ],
           ],
         ),
+      ),
+    );
+  }
+
+  void _ouvrirVoirLeTrajetDepuisGare(
+    ArretClusterItem item,
+    List<RouteDirectionGroup> routes,
+  ) {
+    if (!mounted || routes.isEmpty) return;
+    if (routes.length == 1) {
+      _ouvrirApercuLigneV2(routes.first);
+      return;
+    }
+
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => GareRoutePickerSheet(
+        gareNom: item.nom,
+        routes: routes,
+        isNight: _isNight,
+        onRouteSelected: (group) {
+          Navigator.pop(context);
+          _ouvrirApercuLigneV2(group);
+        },
+      ),
+    );
+  }
+
+  void _ouvrirApercuLigneV2(RouteDirectionGroup group) {
+    if (!mounted) return;
+    showModalBottomSheet(
+      context: context,
+      backgroundColor: Colors.transparent,
+      isScrollControlled: true,
+      builder: (_) => LinePreviewV2Sheet(
+        group: group,
+        toutesLesLignes: _lignesActives,
+        isNight: _isNight,
       ),
     );
   }

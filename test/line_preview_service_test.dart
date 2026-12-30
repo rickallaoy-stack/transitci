@@ -206,11 +206,11 @@ void main() {
       // Départ : uniquement route-1 (A+R comptés pour 1 seule ligne).
       expect(principaux[0].estTerminus, isTrue);
       expect(principaux[0].nbLignes, 1);
-      expect(principaux[0].libelleCorrespondances, '1 ligne');
+      expect(principaux[0].libelleCorrespondances, '1 ligne à moins de 200 m');
       // Hub : route-1 + route-2 (4 directions, mais exactement 2 routes distinctes).
       expect(principaux[1].arret.nom, 'Carrefour la Vie');
       expect(principaux[1].nbLignes, 2);
-      expect(principaux[1].libelleCorrespondances, '2 lignes');
+      expect(principaux[1].libelleCorrespondances, '2 lignes à moins de 200 m');
       expect(
         principaux[1].libelleCorrespondances.toLowerCase().contains('affluence'),
         isFalse,
@@ -257,6 +257,70 @@ void main() {
       expect(bounds.northeast.latitude, closeTo(5.36, 1e-6));
       expect(bounds.northeast.longitude, closeTo(-3.95, 1e-6));
       expect(LinePreviewService.calculerBounds(const []), isNull);
+    });
+
+    test('regrouperRoutesPourGare regroupe aller/retour par routeKey et désactive SOTRA sans tracé',
+        () {
+      const hub = Arret(nom: 'Adjamé Liberté', latitude: 5.3560, longitude: -4.0170);
+      const gbakaA = Ligne(
+        id: '101-201_A',
+        nom: 'Adjamé ↔ Cocody',
+        type: TransportType.gbaka,
+        terminusDepart: hub,
+        terminusArrivee: Arret(nom: 'Cocody', latitude: 5.3500, longitude: -3.9800),
+        prix: 200,
+        couleurVehicule: '#00C896',
+        shapeId: 'shape-101-a',
+      );
+      const gbakaR = Ligne(
+        id: '101-201_R',
+        nom: 'Cocody ↔ Adjamé',
+        type: TransportType.gbaka,
+        terminusDepart: Arret(nom: 'Cocody', latitude: 5.3500, longitude: -3.9800),
+        terminusArrivee: hub,
+        prix: 200,
+        couleurVehicule: '#00C896',
+        shapeId: 'shape-101-r',
+      );
+      const sotraSansTrace = Ligne(
+        id: 'sotra-28',
+        nom: 'Bus 28',
+        type: TransportType.sotra,
+        terminusDepart: Arret(nom: 'Adjamé', latitude: 5.3563, longitude: -4.0172),
+        terminusArrivee: Arret(nom: 'Riviera', latitude: 5.3530, longitude: -3.9730),
+        prix: 200,
+        couleurVehicule: '#2196F3',
+      );
+      const loin = Ligne(
+        id: '999-999_A',
+        nom: 'Port-Bouët ↔ Koumassi',
+        type: TransportType.woroWoro,
+        terminusDepart: Arret(nom: 'Port-Bouët', latitude: 5.2500, longitude: -3.9300),
+        terminusArrivee: Arret(nom: 'Koumassi', latitude: 5.2900, longitude: -3.9500),
+        prix: 300,
+        couleurVehicule: '#FF6B2B',
+        shapeId: 'shape-999',
+      );
+
+      final groupes = LinePreviewService.regrouperRoutesPourGare(
+        latitude: hub.latitude,
+        longitude: hub.longitude,
+        ligneIds: const ['101-201_A'],
+        toutesLesLignes: const [sotraSansTrace, gbakaA, gbakaR, loin],
+      );
+
+      expect(groupes, hasLength(2));
+      // Exploitable triée en premier
+      expect(groupes[0].routeKey, '101-201');
+      expect(groupes[0].aAllerEtRetour, isTrue);
+      expect(groupes[0].aTraceExploitable, isTrue);
+      expect(groupes[0].raisonIndisponible, isNull);
+
+      // SOTRA sans tracé désactivée avec explication
+      expect(groupes[1].routeKey, 'sotra-28');
+      expect(groupes[1].aAllerEtRetour, isFalse);
+      expect(groupes[1].aTraceExploitable, isFalse);
+      expect(groupes[1].raisonIndisponible, isNotNull);
     });
   });
 }
