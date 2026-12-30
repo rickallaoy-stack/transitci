@@ -26,7 +26,7 @@ export function serveIfDeno(
 ): void {
   const deno = (globalThis as { Deno?: DenoRuntime }).Deno;
   if (typeof deno?.serve === 'function') {
-    deno.serve(handler);
+    deno.serve((request: Request) => handler(request));
   }
 }
 
@@ -104,6 +104,34 @@ async function hashIdentifier(scope: string, raw: string): Promise<string> {
     .join('');
 }
 
+function getSecretKeyNames(): string {
+  const raw = getEnv('SUPABASE_SECRET_KEYS');
+  if (!raw) return 'unset';
+  try {
+    const parsed = JSON.parse(raw);
+    if (parsed && typeof parsed === 'object' && !Array.isArray(parsed)) {
+      const names = Object.keys(parsed as Record<string, unknown>);
+      return names.length > 0 ? names.join(',') : 'empty_object';
+    }
+    return 'non_object_json';
+  } catch {
+    return 'invalid_json';
+  }
+}
+
+async function readPostgrestErrorCode(response: Response): Promise<string | undefined> {
+  try {
+    const parsed = (await response.json()) as Record<string, unknown>;
+    const code = parsed?.['code'];
+    if (typeof code === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(code)) {
+      return code;
+    }
+  } catch {
+    // Corps non-JSON ou vide.
+  }
+  return undefined;
+}
+
 export function getServerKey(): string | undefined {
   const raw = getEnv('SUPABASE_SECRET_KEYS');
   if (raw) {
@@ -130,7 +158,12 @@ export async function checkDbRateLimit(
 ): Promise<boolean> {
   const supabaseUrl = getEnv('SUPABASE_URL')?.replace(/\/+$/, '');
   const serverKey = getServerKey();
-  if (!supabaseUrl || !serverKey) return false;
+  if (!supabaseUrl || !serverKey) {
+    console.error(
+      `[rate_limit] reason=missing_config secret_key_names=${getSecretKeyNames()}`,
+    );
+    return false;
+  }
   if (maxRequests <= 0 || windowSeconds <= 0) return false;
 
   const headers: Record<string, string> = {
@@ -159,10 +192,28 @@ export async function checkDbRateLimit(
         }),
       },
     );
-    if (!response.ok) return false;
+    if (!response.ok) {
+      const pgCode = await readPostgrestErrorCode(response);
+      console.error(
+        `[rate_limit] reason=rpc_http_${response.status}` +
+          (pgCode ? ` postgrest_code=${pgCode}` : '') +
+          ` secret_key_names=${getSecretKeyNames()}`,
+      );
+      return false;
+    }
     const allowed: unknown = await response.json();
-    return allowed === true;
-  } catch {
+    if (allowed !== true) {
+      console.error(
+        `[rate_limit] reason=rpc_non_true secret_key_names=${getSecretKeyNames()}`,
+      );
+      return false;
+    }
+    return true;
+  } catch (err) {
+    const errName = err instanceof Error && err.name ? err.name : typeof err;
+    console.error(
+      `[rate_limit] reason=rpc_fetch_error:${errName} secret_key_names=${getSecretKeyNames()}`,
+    );
     return false;
   } finally {
     clearTimeout(timeout);

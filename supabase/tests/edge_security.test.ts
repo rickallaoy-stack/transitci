@@ -9,6 +9,7 @@ import {
   getServerKey,
   readJson,
   resetLocalBucketsForTests,
+  serveIfDeno,
 } from '../functions/_shared/security.ts';
 import {
   ALLOWED_GEMINI_MODELS,
@@ -447,5 +448,44 @@ describe('Chantier 1b — Sécurité Edge Functions', () => {
     assert.equal(res.status, 200);
     assert.match(calledUrl, /lat=5\.35/);
     assert.match(calledUrl, /lon=-4\.00/);
+  });
+
+  it('serveIfDeno ne transmet pas le 2e argument Deno.ServeHandlerInfo comme fetchImpl', async () => {
+    const g = globalThis as Record<string, unknown>;
+    const previousDeno = g.Deno;
+    let registered: ((req: Request, info: unknown) => Promise<Response> | Response) | undefined;
+    g.Deno = {
+      serve(cb: (req: Request, info: unknown) => Promise<Response> | Response) {
+        registered = cb;
+      },
+    };
+
+    try {
+      let receivedSecondArg: unknown = 'UNSET';
+      const fakeHandler = async (
+        _request: Request,
+        fetchImpl: typeof fetch = fetch,
+      ): Promise<Response> => {
+        receivedSecondArg = fetchImpl;
+        return new Response('ok', { status: 200 });
+      };
+
+      serveIfDeno(fakeHandler);
+      assert.equal(typeof registered, 'function');
+
+      const res = await registered!(
+        new Request('https://edge.local/weather-proxy', { method: 'OPTIONS' }),
+        { remoteAddr: { transport: 'tcp', hostname: '127.0.0.1', port: 4321 } },
+      );
+      assert.equal(res.status, 200);
+      assert.equal(typeof receivedSecondArg, 'function');
+      assert.equal(receivedSecondArg, fetch);
+    } finally {
+      if (previousDeno === undefined) {
+        delete g.Deno;
+      } else {
+        g.Deno = previousDeno;
+      }
+    }
   });
 });
