@@ -69,6 +69,7 @@ class Ligne {
   final String conseil;
   final FamilleTaxiPartage famille;
   final String? commune;
+  final String? shapeId;
 
   const Ligne({
     required this.id,
@@ -82,7 +83,18 @@ class Ligne {
     this.conseil = 'Demandez au chauffeur si il dessert votre arrêt.',
     this.famille = FamilleTaxiPartage.inconnue,
     String? commune,
+    this.shapeId,
   }) : commune = famille == FamilleTaxiPartage.gare ? null : commune;
+
+  /// Identifiant de route indépendant du sens aller/retour (`_A` / `_R`),
+  /// utilisé pour compter les correspondances par ligne distincte (route)
+  /// et jamais par direction.
+  String get routeKey {
+    if (id.endsWith('_A') || id.endsWith('_R')) {
+      return id.substring(0, id.length - 2);
+    }
+    return id;
+  }
 
   /// Capacité déduite de [famille] (jamais stockée dans `toJson`/`fromJson`) :
   /// 4 places pour un communautaire, 6 pour un taxi de gare, `null` si inconnue.
@@ -151,6 +163,7 @@ class Ligne {
     final typeString = json['type']?.toString() ?? '';
     final famille = _familleFromString(json['famille']?.toString());
     final rawCommune = json['commune']?.toString().trim();
+    final rawShapeId = json['shape_id']?.toString().trim();
     return Ligne(
       id: json['id']?.toString() ?? '',
       nom: json['nom']?.toString() ?? '',
@@ -168,6 +181,7 @@ class Ligne {
       conseil: json['conseil']?.toString() ?? 'Demandez au chauffeur si il dessert votre arrêt.',
       famille: famille,
       commune: (rawCommune == null || rawCommune.isEmpty) ? null : rawCommune,
+      shapeId: (rawShapeId == null || rawShapeId.isEmpty) ? null : rawShapeId,
     );
   }
 
@@ -183,6 +197,7 @@ class Ligne {
         'conseil': conseil,
         'famille': famille.name,
         'commune': commune,
+        'shape_id': shapeId,
       };
 
   static FamilleTaxiPartage _familleFromString(String? raw) {

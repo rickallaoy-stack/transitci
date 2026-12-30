@@ -23,10 +23,10 @@ class OfflineCacheService {
   static const String keyLignesSchemaVersion = 'lignes_schema_version';
 
   /// Version du format JSON mis en cache pour [keyLignes].
-  /// Incrémenter dès que le modèle [Ligne] gagne des champs métier (T1 :
-  /// `famille` et `commune`) afin d'invalider les anciennes entrées Hive et
-  /// forcer un rafraîchissement propre depuis la source.
-  static const int lignesSchemaVersion = 2;
+  /// Incrémenter dès que le modèle [Ligne] gagne des champs métier (v2 :
+  /// `famille` et `commune` ; v3 : `shape_id`) afin d'invalider les anciennes
+  /// entrées Hive et forcer un rafraîchissement propre depuis la source.
+  static const int lignesSchemaVersion = 3;
 
   /// Clés publiques des jeux de données mis en cache.
   static const String keyLignes = 'lignes';

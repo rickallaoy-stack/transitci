@@ -71,6 +71,9 @@ class GtfsLoader {
       final stops1 =
           memeDirection ? const <String>[] : (tripStops[dir1['trip_id']] ?? []);
 
+      final rawShape0 = dir0['shape_id']?.trim();
+      final rawShape1 = dir1['shape_id']?.trim();
+
       // Direction "aller" — toujours construite si des arrêts existent
       final ligneAller = _construireLigneDirection(
         routeId: routeId,
@@ -79,6 +82,7 @@ class GtfsLoader {
         type: type,
         famille: taxiMeta.famille,
         commune: taxiMeta.commune,
+        shapeId: (rawShape0 == null || rawShape0.isEmpty) ? null : rawShape0,
         sequenceStopIds: stops0,
         stops: stops,
       );
@@ -97,6 +101,7 @@ class GtfsLoader {
           type: type,
           famille: taxiMeta.famille,
           commune: taxiMeta.commune,
+          shapeId: (rawShape1 == null || rawShape1.isEmpty) ? null : rawShape1,
           sequenceStopIds: stops1,
           stops: stops,
         );
@@ -125,6 +130,7 @@ class GtfsLoader {
     required TransportType type,
     required FamilleTaxiPartage famille,
     required String? commune,
+    required String? shapeId,
     required List<String> sequenceStopIds,
     required Map<String, Arret> stops,
   }) {
@@ -159,6 +165,7 @@ class GtfsLoader {
           : 'Demandez au chauffeur si il dessert votre arrêt.',
       famille: famille,
       commune: commune,
+      shapeId: shapeId,
     );
   }
 

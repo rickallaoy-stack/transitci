@@ -139,4 +139,37 @@ void main() {
     await cache.initAt(tempDir.path);
     expect(cache.readLignes(), isEmpty);
   });
+
+  test('lignes V1 (v3) : shapeId conservé et cache v2 invalidé automatiquement', () async {
+    const ligne = Ligne(
+      id: 'gtfs-route-1_A',
+      nom: 'Adjamé ↔ Bingerville',
+      type: TransportType.gbaka,
+      terminusDepart: Arret(nom: 'Adjamé', latitude: 5.35, longitude: -4.01),
+      terminusArrivee: Arret(nom: 'Bingerville', latitude: 5.35, longitude: -3.89),
+      prix: 200,
+      couleurVehicule: '#1779C2',
+      shapeId: '102822-10178669',
+    );
+
+    await cache.saveLignes(const [ligne]);
+    final restored = cache.readLignes();
+    expect(restored.single.shapeId, '102822-10178669');
+    expect(OfflineCacheService.lignesSchemaVersion, 3);
+
+    // Simule un ancien cache v2 (avec version = "2" et sans shape_id).
+    await Hive.close();
+    Hive.init(tempDir.path);
+    final box = await Hive.openBox<String>('transit_offline_test');
+    await box.put(OfflineCacheService.keyLignesSchemaVersion, '2');
+    await box.put(
+      OfflineCacheService.keyLignes,
+      '[{"id":"v2_A","nom":"Ligne v2","type":"gbaka","depart":{"nom":"A","latitude":5.3,"longitude":-4.0},"arrivee":{"nom":"B","latitude":5.31,"longitude":-4.01},"prix":200,"famille":"inconnue","commune":null}]',
+    );
+    await box.close();
+
+    // La ré-initialisation en v3 doit invalider le cache v2 et basculer en "3".
+    await cache.initAt(tempDir.path);
+    expect(cache.readLignes(), isEmpty);
+  });
 }
